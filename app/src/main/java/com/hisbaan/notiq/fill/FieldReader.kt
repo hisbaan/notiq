@@ -36,6 +36,12 @@ object FieldReader {
         return boxes.ifEmpty { listOf(node) }.sortedBy { bounds(it).left }
     }
 
+    /** Keep browser controls such as the address bar out of the page's editable count. */
+    fun webPage(field: AccessibilityNodeInfo): AccessibilityNodeInfo? =
+        generateSequence(field.parent) { it.parent }
+            .take(64)
+            .firstOrNull { it.className == "android.webkit.WebView" }
+
     /** Visible text and the number of editable fields, from the window's root. */
     fun screen(root: AccessibilityNodeInfo?): ScreenInfo {
         root ?: return ScreenInfo()

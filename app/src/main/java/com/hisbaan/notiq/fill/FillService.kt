@@ -45,6 +45,7 @@ class FillService : AccessibilityService() {
             app.fill.offer.collect { offer ->
                 setListening(offer != null)
                 lastLogged = null
+                handler.removeCallbacks(evaluate)
                 if (offer != null) evaluateSoon() else chip.hide()
             }
         }
@@ -83,10 +84,9 @@ class FillService : AccessibilityService() {
         serviceInfo = serviceInfo.apply { eventTypes = if (on) EVENTS else 0 }
     }
 
-    /** Events come in bursts (a screen change is dozens); look once things settle. */
+    /** Coalesce bursts without letting continuous page updates postpone the check forever. */
     private fun evaluateSoon() {
-        handler.removeCallbacks(evaluate)
-        handler.postDelayed(evaluate, SETTLE_MS)
+        if (!handler.hasCallbacks(evaluate)) handler.postDelayed(evaluate, SETTLE_MS)
     }
 
     private fun evaluateNow() {
@@ -114,13 +114,16 @@ class FillService : AccessibilityService() {
 
     /** Looks at the focused field in any window, except system UI (the shade, quick settings). */
     private fun look(code: String): Look? {
-        val field = focusedField() ?: return null
+        val field = focusedField() ?: run {
+            log("No focused editable field in ${rootInActiveWindow?.packageName}")
+            return null
+        }
         if (field.packageName == SYSTEM_UI) return null
         val boxes = FieldReader.siblings(field)
         val assessment = CodeFieldDetector.assess(
             FieldReader.field(field),
             boxes.map(FieldReader::field),
-            FieldReader.screen(rootInActiveWindow),
+            FieldReader.screen(FieldReader.webPage(field) ?: rootInActiveWindow),
             code.length,
         )
         return Look(field, boxes, assessment)
@@ -132,9 +135,14 @@ class FillService : AccessibilityService() {
      * then the focused, editable node under it.
      */
     private fun focusedField(): AccessibilityNodeInfo? {
-        val focused = findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return null
-        if (focused.isEditable) return focused
-        val queue = ArrayDeque(listOf(focused))
+        val focused = findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        if (focused?.isEditable == true) return focused
+        // A browser can expose focus only on a virtual node in the window tree.
+        val root = focused
+            ?: windows.firstOrNull { it.isFocused }?.root
+            ?: rootInActiveWindow
+            ?: return null
+        val queue = ArrayDeque(listOf(root))
         var visited = 0
         while (queue.isNotEmpty() && visited < MAX_SEARCH) {
             val node = queue.removeFirst()
@@ -228,6 +236,8 @@ class FillService : AccessibilityService() {
         /** Long enough for an app that submits on its own to have moved focus. */
         private const val SUBMIT_DELAY_MS = 250L
         private const val EVENTS = AccessibilityEvent.TYPE_VIEW_FOCUSED or
+            AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED or
+            AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED or
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or
             AccessibilityEvent.TYPE_WINDOWS_CHANGED
