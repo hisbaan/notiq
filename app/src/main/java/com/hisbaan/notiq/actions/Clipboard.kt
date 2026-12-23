@@ -24,15 +24,33 @@ class Clipboard(private val app: NotiqApp) {
     private val keyguard = app.getSystemService(KeyguardManager::class.java)
     private var clear: Job? = null
 
-    /** Marked sensitive, so the system's clipboard preview and keyboards hide it. */
-    fun copyCode(code: String, clearAfterSeconds: Int) {
+    /**
+     * Marked sensitive, so keyboards hide it. With Shizuku (and not [now]), copied as the shell
+     * with System UI's suppress flag, so the "copied" preview doesn't pop up in the corner; the
+     * code is masked in it anyway. [now] copies before returning, for an immediate paste.
+     */
+    fun copyCode(code: String, clearAfterSeconds: Int, now: Boolean = false) {
         val tag = UUID.randomUUID().toString()
         val clip = ClipData.newPlainText("One-time code", code)
         clip.description.extras = PersistableBundle().apply {
             putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+            putBoolean(EXTRA_SUPPRESS_OVERLAY, true)
             putString(EXTRA_TAG, tag)
         }
-        manager.setPrimaryClip(clip)
+        if (now || app.shizuku.state.value != ShizukuShell.State.READY) {
+            manager.setPrimaryClip(clip)
+        } else {
+            app.scope.launch {
+                try {
+                    app.shizuku.setClip(clip)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    app.diagnostics.event("Couldn't copy quietly through Shizuku, copied normally: $e")
+                    manager.setPrimaryClip(clip)
+                }
+            }
+        }
         clear?.cancel()
         if (clearAfterSeconds > 0) {
             clear = app.scope.launch {
@@ -79,6 +97,9 @@ class Clipboard(private val app: NotiqApp) {
 
     private companion object {
         const val EXTRA_TAG = "com.hisbaan.notiq.COPY_TAG"
+
+        /** ClipboardListener.EXTRA_SUPPRESS_OVERLAY in System UI; honoured for clips from the shell. */
+        const val EXTRA_SUPPRESS_OVERLAY = "com.android.systemui.SUPPRESS_CLIPBOARD_OVERLAY"
         const val LOCKED_POLL_MS = 15_000L
         const val LOCKED_RETRY_MS = 10 * 60_000L
     }

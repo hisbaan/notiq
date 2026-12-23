@@ -1,5 +1,6 @@
 package com.hisbaan.notiq.shizuku
 
+import android.content.ClipData
 import android.content.ComponentName
 import android.content.Context
 import android.content.ServiceConnection
@@ -70,6 +71,9 @@ class ShizukuShell(private val context: Context) {
         val result = withContext(Dispatchers.IO) { service().run(command.toTypedArray()) }
         return ShellResult(result.getInt(ShellService.EXIT), result.getString(ShellService.OUTPUT).orEmpty())
     }
+
+    /** See IShellService.setClip. Throws if Shizuku isn't ready. */
+    suspend fun setClip(clip: ClipData) = withContext(Dispatchers.IO) { service().setClip(currentUser(), clip) }
 
     /** See IShellService.clipDescriptionExtra. Throws if Shizuku isn't ready. */
     suspend fun clipDescriptionExtra(key: String): String? =

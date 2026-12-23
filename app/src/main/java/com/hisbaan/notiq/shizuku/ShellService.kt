@@ -1,5 +1,6 @@
 package com.hisbaan.notiq.shizuku
 
+import android.content.ClipData
 import android.content.ClipDescription
 import android.os.Bundle
 import android.os.IBinder
@@ -24,20 +25,28 @@ class ShellService : IShellService.Stub() {
      * clipboard`, so this calls the hidden IClipboard service directly.
      */
     override fun clipDescriptionExtra(userId: Int, key: String): String? {
+        val description = clipboard("getPrimaryClipDescription", userId) as ClipDescription?
+        return description?.extras?.getString(key)
+    }
+
+    override fun setClip(userId: Int, clip: ClipData) {
+        clipboard("setPrimaryClip", userId, clip)
+    }
+
+    /**
+     * Calls [method] on the hidden IClipboard service as the shell. Its parameters are
+     * ([leading], callingPackage, attributionTag, userId) on Android 13; deviceId was added after.
+     */
+    private fun clipboard(method: String, userId: Int, vararg leading: Any): Any? {
         val binder = Class.forName("android.os.ServiceManager")
             .getMethod("getService", String::class.java)
             .invoke(null, "clipboard") as IBinder
         val clipboard = Class.forName("android.content.IClipboard\$Stub")
             .getMethod("asInterface", IBinder::class.java)
             .invoke(null, binder)
-        val method = clipboard.javaClass.methods.first { it.name == "getPrimaryClipDescription" }
-        // (callingPackage, attributionTag, userId) on Android 13; deviceId was added after.
-        val args: Array<Any?> = when (method.parameterCount) {
-            3 -> arrayOf(SHELL_PACKAGE, null, userId)
-            else -> arrayOf(SHELL_PACKAGE, null, userId, DEVICE_ID_DEFAULT)
-        }
-        val description = method.invoke(clipboard, *args) as ClipDescription?
-        return description?.extras?.getString(key)
+        val call = clipboard.javaClass.methods.first { it.name == method }
+        val args = arrayOf<Any?>(*leading, SHELL_PACKAGE, null, userId)
+        return if (call.parameterCount == args.size) call.invoke(clipboard, *args) else call.invoke(clipboard, *args, DEVICE_ID_DEFAULT)
     }
 
     override fun destroy() {

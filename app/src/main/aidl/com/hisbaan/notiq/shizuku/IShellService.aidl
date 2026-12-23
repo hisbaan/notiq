@@ -1,5 +1,6 @@
 package com.hisbaan.notiq.shizuku;
 
+import android.content.ClipData;
 import android.os.Bundle;
 
 interface IShellService {
@@ -13,4 +14,8 @@ interface IShellService {
     // or the device is locked). Reads only the description: reading the clip itself would make
     // Android show a "pasted from your clipboard" toast.
     String clipDescriptionExtra(int userId, String key) = 2;
+
+    // Sets the clipboard as the shell. System UI skips its "copied" preview for a clip from the
+    // shell whose description has com.android.systemui.SUPPRESS_CLIPBOARD_OVERLAY set.
+    void setClip(int userId, in ClipData clip) = 3;
 }

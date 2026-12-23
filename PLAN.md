@@ -264,6 +264,19 @@ already exists (off by default); this phase is about precision on long bodies fu
       "Email apps" can stay off by default.
 - [ ] Decide the "Email apps" default from that
 
+### Less clutter when a code arrives
+
+A code SMS brought three things on screen at once: the message's pop-up, Android's "copied"
+preview in the corner, and the fill chip.
+
+- **The "copied" preview is suppressed:** System UI skips it for a clip from the shell whose
+  description has `com.android.systemui.SUPPRESS_CLIPBOARD_OVERLAY` (`ClipboardListener`), so
+  with Shizuku the code is copied as the shell (`IClipboard.setPrimaryClip` in the user service)
+  with that flag. Logcat: "Clipboard overlay suppressed." Without Shizuku, copied normally.
+  The paste fallback in filling copies normally, as it needs the clip at once.
+- The chip stays: it's the one thing that asks for a tap.
+- [ ] On the phone with a real SMS
+
 ### Later
 
 - Batching: cancel noisy notifications as they arrive, post a digest on a schedule;

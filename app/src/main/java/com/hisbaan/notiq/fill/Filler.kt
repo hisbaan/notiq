@@ -37,7 +37,7 @@ class Filler(private val app: NotiqApp) {
 
     /** Split fields and custom widgets often handle a paste even when they ignore set-text. */
     private fun paste(node: AccessibilityNodeInfo, code: String): Boolean {
-        app.clipboard.copyCode(code, app.settings.settings.value?.clearAfterSeconds ?: 0)
+        app.clipboard.copyCode(code, app.settings.settings.value?.clearAfterSeconds ?: 0, now = true)
         node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
         val pasted = node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
         app.diagnostics.event("Fill: set-text didn't take, pasted (${if (pasted) "ok" else "refused"})")
