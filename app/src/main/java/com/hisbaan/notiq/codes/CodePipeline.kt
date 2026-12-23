@@ -4,6 +4,7 @@ import com.hisbaan.notiq.NotiqApp
 import com.hisbaan.notiq.actions.CodeNotification
 import com.hisbaan.notiq.core.Code
 import com.hisbaan.notiq.core.CodeFilter
+import com.hisbaan.notiq.fill.FillService
 import com.hisbaan.notiq.notification.ReadNotification
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -39,6 +40,9 @@ class CodePipeline(private val app: NotiqApp) {
             if (settings.copyCodes) app.clipboard.copyCode(code, settings.clearAfterSeconds)
             if (settings.showNotification) CodeNotification.post(app, found, copied = settings.copyCodes)
             app.fill.offer(found)
+            if (settings.hideHeadsUp) {
+                FillService.instance?.hideHeadsUpSoon(listOfNotNull(message.text.lineSequence().first().take(24), message.sender).filter { it.isNotBlank() })
+            }
             app.diagnostics.event("Code from ${message.app}${if (settings.copyCodes) ", copied" else ""}")
         }
     }

@@ -24,6 +24,8 @@ data class NotiqSettings(
     val copyCodes: Boolean = true,
     /** Post Notiq's own notification with the code and a Copy button. */
     val showNotification: Boolean = true,
+    /** Swipe the code message's pop-up away (needs the fill service). */
+    val hideHeadsUp: Boolean = true,
     /** Clear the clipboard this long after copying a code, if it still holds it; 0 never. */
     val clearAfterSeconds: Int = 0,
     // Sources, see SourcePolicy.

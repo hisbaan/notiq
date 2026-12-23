@@ -1,12 +1,16 @@
 package com.hisbaan.notiq.fill
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.Path
 import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
@@ -64,6 +68,7 @@ class FillService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
+        if (pendingHide != null && event.packageName == SYSTEM_UI) tryHide()
         evaluateSoon()
     }
 
@@ -74,6 +79,7 @@ class FillService : AccessibilityService() {
         instance = null
         watching?.cancel()
         handler.removeCallbacks(evaluate)
+        handler.removeCallbacks(retryHide)
         chip.hide()
         app.diagnostics.event("Fill service disconnected")
         app.refreshSetup()
@@ -194,6 +200,79 @@ class FillService : AccessibilityService() {
         }
     }
 
+    /** A pop-up to hide: what it shows, and when the code arrived. */
+    private class PendingHide(val texts: List<String>, val since: Long)
+
+    private var pendingHide: PendingHide? = null
+    private val retryHide = Runnable { tryHide() }
+
+    /**
+     * Swipes the heads-up pop-up for a code's message up and away, as a person would: on a Pixel
+     * that hides the pop-up and leaves the notification in the shade. The pop-up animates in
+     * about when the listener hears of the notification, so this keeps looking (on System UI's
+     * window events, and every [HEADS_UP_POLL_MS]) for up to [HEADS_UP_TIMEOUT_MS]. [texts]: what
+     * the pop-up shows (the message's start, its sender), to find the right one.
+     */
+    fun hideHeadsUpSoon(texts: List<String>) {
+        pendingHide = PendingHide(texts, SystemClock.uptimeMillis())
+        tryHide()
+    }
+
+    private fun tryHide() {
+        val pending = pendingHide ?: return
+        handler.removeCallbacks(retryHide)
+        val elapsed = SystemClock.uptimeMillis() - pending.since
+        when {
+            hideHeadsUp(pending.texts) -> app.diagnostics.event("Pop-up hidden after $elapsed ms")
+            elapsed > HEADS_UP_TIMEOUT_MS -> app.diagnostics.event("Pop-up not found to hide")
+            else -> {
+                handler.postDelayed(retryHide, HEADS_UP_POLL_MS)
+                return
+            }
+        }
+        pendingHide = null
+    }
+
+    /**
+     * Only a row in a small System UI window: the pop-up. With the shade pulled down the row is in
+     * a full-screen window, and a swipe up there would close the shade.
+     */
+    private fun hideHeadsUp(texts: List<String>): Boolean {
+        val screenHeight = getSystemService(WindowManager::class.java).currentWindowMetrics.bounds.height()
+        for (window in windows) {
+            val root = window.root ?: continue
+            if (root.packageName != SYSTEM_UI) continue
+            if (Rect().also(window::getBoundsInScreen).height() > screenHeight / 2) continue
+            val row = notificationRow(root, texts) ?: continue
+            val bounds = FieldReader.bounds(row)
+            val path = Path().apply {
+                moveTo(bounds.exactCenterX(), bounds.exactCenterY())
+                lineTo(bounds.exactCenterX(), 0f)
+            }
+            dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, SWIPE_MS)).build(), null, null)
+            return true
+        }
+        return false
+    }
+
+    /** The notification row (expandableNotificationRow) containing one of [texts]. */
+    private fun notificationRow(root: AccessibilityNodeInfo, texts: List<String>): AccessibilityNodeInfo? {
+        val queue = ArrayDeque(listOf(root))
+        var visited = 0
+        while (queue.isNotEmpty() && visited < MAX_SEARCH) {
+            val node = queue.removeFirst()
+            visited++
+            val text = node.text ?: node.contentDescription
+            if (text != null && texts.any { text.contains(it) }) {
+                var row: AccessibilityNodeInfo? = node
+                while (row != null && row.viewIdResourceName?.endsWith(":id/expandableNotificationRow") != true) row = row.parent
+                return row
+            }
+            for (i in 0 until node.childCount) node.getChild(i)?.let(queue::addLast)
+        }
+        return null
+    }
+
     private fun imeTop(): Int? {
         val ime = windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } ?: return null
         return Rect().also(ime::getBoundsInScreen).top
@@ -232,6 +311,10 @@ class FillService : AccessibilityService() {
         private const val SYSTEM_UI = "com.android.systemui"
         private const val SETTLE_MS = 150L
         private const val MAX_SEARCH = 500
+
+        private const val HEADS_UP_POLL_MS = 100L
+        private const val HEADS_UP_TIMEOUT_MS = 2_000L
+        private const val SWIPE_MS = 150L
 
         /** Long enough for an app that submits on its own to have moved focus. */
         private const val SUBMIT_DELAY_MS = 250L

@@ -32,6 +32,11 @@ fun SettingsScreen(settings: NotiqSettings, fill: FillSetup, update: ((NotiqSett
                 settings.showNotification,
                 hint = "The code and a Copy button. Silent; the message itself already alerted.",
             ) { v -> update { it.copy(showNotification = v) } }
+            SwitchRow(
+                "Hide the message's pop-up",
+                settings.hideHeadsUp,
+                hint = "Swipes the pop-up away; the message stays in the notification shade. Needs the fill service below.",
+            ) { v -> update { it.copy(hideHeadsUp = v) } }
         }
         Section("Clear the clipboard") {
             Hint(

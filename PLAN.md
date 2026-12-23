@@ -269,6 +269,20 @@ already exists (off by default); this phase is about precision on long bodies fu
 A code SMS brought three things on screen at once: the message's pop-up, Android's "copied"
 preview in the corner, and the fill chip.
 
+- **The pop-up can't be prevented.** A listener hears of a notification as it's shown, can't
+  edit another app's notification, and snoozing reposts it *with* an alert (`SnoozeHelper`
+  reposts timed snoozes with `muteOnReturn = false`; only system listeners may unsnooze
+  silently). `cmd statusbar collapse` doesn't touch a pop-up. Messages has no separate channel
+  for codes (they're in "Incoming messages").
+- **So it's swiped away** (setting, on; needs the fill service): swiping a heads-up *up* hides
+  the pop-up and keeps the notification (checked with `input swipe`). The fill service finds
+  the row (`:id/expandableNotificationRow`) containing the message's start or sender in a
+  *small* System UI window: the pop-up's window is just the pop-up (e.g. 335,63–2075,210 in
+  landscape), while with the shade pulled down the row is in a full-screen window, where a swipe
+  up would close the shade, so nothing is done there. `dispatchGesture` from the row's centre to
+  the top in 150 ms (`canPerformGestures`). Looks on System UI window events and every 100 ms
+  for up to 2 s. Measured: hidden 277 ms after the code arrived. Back-to-back test codes get no
+  pop-up at all (Android's notification cooldown), logged as "Pop-up not found to hide".
 - **The "copied" preview is suppressed:** System UI skips it for a clip from the shell whose
   description has `com.android.systemui.SUPPRESS_CLIPBOARD_OVERLAY` (`ClipboardListener`), so
   with Shizuku the code is copied as the shell (`IClipboard.setPrimaryClip` in the user service)
