@@ -3,7 +3,7 @@
 <plist version="1.0"><dict>
     <key>Label</key><string>com.hisbaan.notiq</string>
     <key>ProgramArguments</key><array>
-        <string>REPO/build/Notiq.app/Contents/MacOS/notiq</string><string>daemon</string>
+        <string>/Applications/Notiq.app/Contents/MacOS/notiq</string><string>daemon</string>
     </array>
     <key>EnvironmentVariables</key><dict>
         <key>PATH</key><string>/opt/homebrew/bin:/usr/bin:/bin</string>
