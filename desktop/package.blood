@@ -1,0 +1,6 @@
+Package {
+    name: "desktop"
+    version: "0.1.0"
+    toolchain: "0.0.22"
+    entry: "desktop.main"
+}

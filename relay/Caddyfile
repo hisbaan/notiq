@@ -1,0 +1,9 @@
+{$NOTIQ_HOST} {
+	handle /v1/code {
+		reverse_proxy 127.0.0.1:8711
+	}
+	handle /v1/receive {
+		reverse_proxy 127.0.0.1:8712
+	}
+	respond 404
+}

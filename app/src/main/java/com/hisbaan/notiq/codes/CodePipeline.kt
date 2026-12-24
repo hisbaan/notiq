@@ -36,6 +36,7 @@ class CodePipeline(private val app: NotiqApp) {
             if (!filter.accept(message, code, now)) return@launch
 
             val found = Code(code, message, now)
+            if (!notification.test) app.desktop.send(code, message.time)
             _recent.update { listOf(found) + it.filter { c -> now - c.at < RECENT_MS } }
             if (settings.copyCodes) app.clipboard.copyCode(code, settings.clearAfterSeconds)
             if (settings.showNotification) CodeNotification.post(app, found, copied = settings.copyCodes)

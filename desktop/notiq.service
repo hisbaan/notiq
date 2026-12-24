@@ -1,0 +1,15 @@
+[Unit]
+Description=Notiq verification code agent
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+WorkingDirectory=%h/projects/notiq
+ExecStart=/run/current-system/sw/bin/nix develop .#desktop --command ./desktop/notiq daemon
+Restart=on-failure
+RestartSec=10
+LimitCORE=0
+UMask=0077
+
+[Install]
+WantedBy=graphical-session.target

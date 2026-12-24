@@ -39,6 +39,7 @@ android {
 
 dependencies {
     implementation(project(":core"))
+    implementation("com.google.zxing:core:3.5.3")
 
     implementation(libs.shizuku.api)
     implementation(libs.shizuku.provider)
