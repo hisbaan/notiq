@@ -20,7 +20,7 @@ This is the active plan. [Design notes](docs/desktop.md) cover pairing, delivery
 
 ## 3. Packaging
 
-- [ ] Add independent desktop and relay Nix environments, systemd user and macOS startup integration, and a self-hosting example. Test clean installs and upgrades. Revisit a settings window only after daily use.
+- [ ] Add the desktop Nix environment, systemd user and macOS startup integration. Use the existing deployment infrastructure for the relay. Test clean installs and upgrades. Revisit a settings window only after daily use.
 
 ## Implementation and validation record
 

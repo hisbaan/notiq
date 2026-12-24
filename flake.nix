@@ -38,9 +38,6 @@
             qrencode libnotify procps libsecret caddy openssl
           ];
         };
-        relay = pkgs.mkShell {
-          packages = [ pkgs.caddy ];
-        };
 
         default = pkgs.mkShell {
           packages = [

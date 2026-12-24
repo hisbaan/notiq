@@ -43,7 +43,7 @@ needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
     false
 }
 
-// Caddy terminates TLS. Process only one bounded HTTP request per loopback connection.
+// The upstream proxy terminates TLS. Process only one bounded HTTP request per loopback connection.
 fn request(mut server: Server, fd: std.os.Fd, occupied: bool) -> bool
 needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
     let buf = std.bytes.Bytes.new()
