@@ -6,7 +6,7 @@ struct Offer {
     target: str
 }
 
-// A target identifies a particular focus session, even if the same field regains focus.
+// A failed focus or freshness check consumes the offer so a later click cannot reuse it.
 fn consume(mut offer: Offer, now_ms: u64, focused: str, empty: bool) -> Option<str> {
     if offer.digits.is_empty() { return .None }
     if now_ms < offer.received_ms || now_ms - offer.received_ms >= 120000 ||

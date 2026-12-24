@@ -67,7 +67,7 @@ class MainActivity : ComponentActivity() {
             },
             requestNotifications = { permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
             requestBattery = {
-                // Notiq's only job is reacting to notifications in the background.
+                // The listener needs to process codes while the activity is closed.
                 startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.fromParts("package", packageName, null)))
             },
             openAppInfo = {
@@ -153,7 +153,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Phase 0 experiment: does a companion association make the listener trusted? */
+    /** Open Android's companion picker so Diagnostics can test listener trust after a rebind. */
     private fun associate() {
         val manager = getSystemService(CompanionDeviceManager::class.java) ?: return
         val request = AssociationRequest.Builder().setSingleDevice(false).build()

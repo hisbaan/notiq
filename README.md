@@ -1,6 +1,6 @@
 # Notiq
 
-Android notification actions and an optional [desktop companion](desktop/README.md) for filling verification codes via a [private relay](relay/README.md).
+[Android notification actions](docs/android.md) and an optional [desktop companion](desktop/README.md) for filling verification codes via a [private relay](relay/README.md).
 
 ## Build locally
 
@@ -17,7 +17,7 @@ Use GNU Make from the repository root. Install the tools for the target you want
 
 `make build` builds the three local programs. `make test` runs Android JVM tests and both Blood suites. `make clean` removes local build outputs. Archives default to the short commit ID. Set `TAG` to override it.
 
-Android needs JDK 17, Android SDK platform 37 and build tools 37.0.0. On x86-64 Linux, `nix develop` supplies them. Desktop and relay builds use Blood 0.0.22, Git and Clang 16+ (with lld on Linux). See the [platform dependencies](desktop/README.md) for desktop builds. Docker builds its own toolchain environment.
+Android needs JDK 17 and the SDK platform and build tools specified in [the app build](app/build.gradle.kts). On x86-64 Linux, `nix develop` supplies them. Desktop and relay builds use Blood matching the [desktop](desktop/workspace.blood) and [relay](relay/package.blood) toolchain pins, Git and Clang 16+ (with lld on Linux). See the [platform dependencies](desktop/README.md) for desktop builds. Docker builds its own toolchain environment.
 
 ## Actions and releases
 
@@ -25,7 +25,7 @@ Run **Notiq packages** from Actions on any branch or tag to download Android, Li
 
 Publish a GitHub release such as `v0.1.0` to build and attach the signed APK, both desktop archives and `SHA256SUMS`. A tag push alone does not publish. Rerunning replaces the corresponding assets. The tag without its leading v supplies the Android version name. The packages workflow run number supplies the version code.
 
-Configure these repository secrets before the first release. Keep a backup of the signing key for updates.
+The release workflow reads these repository secrets for Android signing. Keep a backup of the signing key for updates.
 
 - `NOTIQ_KEYSTORE_BASE64` contains the base64-encoded release keystore.
 - `NOTIQ_STORE_PASSWORD`, `NOTIQ_KEY_ALIAS` and `NOTIQ_KEY_PASSWORD` select and unlock the key.

@@ -29,7 +29,7 @@ data class ReadNotification(
     val bigText: String?,
     /** MessagingStyle messages, oldest first: "sender @time: text". */
     val messages: List<String>,
-    /** Android hid the content from Notiq (PLAN.md §1). */
+    /** The notification contains Android's sensitive-content placeholder. */
     val redacted: Boolean,
     /** The system's "contains an OTP" flag (Ranking.hasSensitiveContent); null if unreadable. */
     val sensitive: Boolean?,
@@ -53,9 +53,8 @@ data class ReadNotification(
 
 object NotificationReader {
     /**
-     * Notifications that never carry a code and would only add noise: ongoing ones, media players
-     * (a paused player isn't ongoing and updates every second), group summaries (the child carries
-     * the same text) and Notiq's own, except its test code.
+     * Paused media players can keep posting updates without the ongoing flag. Group summaries
+     * can repeat child messages. Ignore our own output to avoid feeding codes back into the pipeline.
      */
     fun skipped(context: Context, sbn: StatusBarNotification): Boolean {
         val notification = sbn.notification

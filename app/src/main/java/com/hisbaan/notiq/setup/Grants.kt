@@ -15,8 +15,8 @@ class Grants(private val app: NotiqApp) {
     private val fillService = FillService.component(app).flattenToString()
 
     /**
-     * Everything setup needs, in order. The listener is (re)enabled after the app-op is set:
-     * enabling it is what makes the system re-run its trusted-listener check (PLAN.md §1).
+     * Set the sensitive notification app-op before enabling the listener so Android sees
+     * the grant when it checks trust at bind time.
      */
     private val setUpCommands = listOf(
         listOf("cmd", "appops", "set", "--user", user, pkg, "ACCESS_RESTRICTED_SETTINGS", "allow"),

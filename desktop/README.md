@@ -1,50 +1,52 @@
 # Notiq desktop
 
-Use Blood 0.0.22 on the host. Run these from the checkout root. The desktop workspace and the separate relay package both use the pinned Blood HTTP package. On NixOS, the optional desktop shell supplies native libraries.
+The desktop daemon receives encrypted verification codes through the [relay](../relay/README.md). It requests a notification without showing the digits. To insert a code, focus an empty verification field and approve the fill. Insertion uses the application's accessibility interface and leaves the clipboard untouched.
 
-```sh
-nix develop .#desktop
-make build/desktop
-make build/relay
-desktop/notiq doctor
-desktop/notiq demo
-```
+## Install
 
-The demo requests a notification and accepts `fill` for two minutes in a simulated terminal field. Only the fixed demo uses terminal output for digits. Real offers never touch the clipboard.
+Use the archive for your platform or run `make package/desktop` from the repository root with the [build prerequisites](../README.md). For development, `make build/desktop` writes `desktop/notiq`. Substitute that path for `notiq` in the commands below.
 
-## Workspace
+### Hyprland on Linux x86-64
 
-The shared `desktop` package lives in [core/](core/). It defines [the Platform service](core/platform.blood) and owns the CLI, pairing, relay connection and offer policy. [Linux](linux/platform.blood) and [macOS](macos/platform.blood) each provide their own layer, native bindings and entry point. Both targets use the same workspace lockfile.
+Install the binary at `~/.local/bin/notiq` and add that directory to your PATH. Run it inside the graphical session with an unlocked Secret Service collection, a notification server and the AT-SPI accessibility bus.
 
-From this directory, `blood check` checks both targets. With OpenSSL 3 available to the linker, `blood test -k desktop.` selects just the shared tests. Build the platform entry point on the matching OS with `blood build linux.main -o notiq` or `blood build macos.main -o notiq`. Run `make package/desktop` from the repository root to create an archive.
+The desktop uses OpenSSL 3, GTK 3, gtk-layer-shell, AT-SPI and the commands `hyprctl`, `loginctl`, `pgrep`, `notify-send`, `secret-tool` and `qrencode`. Source builds need the corresponding development libraries. On NixOS, `nix develop .#desktop` supplies the build libraries and helper tools. Enable `services.gnome.at-spi2-core.enable` and restart the graphical session if the accessibility bus is unavailable.
 
-## Hyprland
+For automatic startup after pairing, install [notiq.service](linux/notiq.service) under `~/.config/systemd/user/`. Import `WAYLAND_DISPLAY`, `HYPRLAND_INSTANCE_SIGNATURE` and `XDG_SESSION_ID` into the systemd user environment from Hyprland. Ensure the service can find the helper commands, then run `systemctl --user enable --now notiq.service`.
 
-Use the active Hyprland session with hyprctl, loginctl, a notification server and an unlocked Secret Service collection. On NixOS enable [services.gnome.at-spi2-core.enable](https://mynixos.com/nixpkgs/option/services.gnome.at-spi2-core.enable) and restart the graphical session if org.a11y.Bus is unavailable. The Nix shell supplies OpenSSL 3, GTK 3, gtk-layer-shell, AT-SPI, libnotify, libsecret, procps and qrencode. Outside Nix, install those libraries with their development files and the notify-send, secret-tool, pgrep and qrencode tools.
-
-1. Set up [the relay](../relay/README.md). Run `desktop/notiq pair` in a private terminal. Enter the relay hostname and reader token. Keep the terminal large enough to show the whole QR and never share it.
-2. In Android settings choose **Desktop sync → Scan desktop QR**. Check the hostname and confirm. Wait for the terminal to report success. If either side fails, remove the pairing on both and retry.
-3. Run `desktop/notiq daemon` in the same environment. Use `status`, `pause` and `resume` from another shell. Pause is session-only. To disconnect permanently run `unpair` and remove the pairing on the phone too.
-4. For automatic startup, install the extracted binary at ~/.local/bin/notiq and notiq.service under ~/.config/systemd/user. Import WAYLAND_DISPLAY, HYPRLAND_INSTANCE_SIGNATURE and XDG_SESSION_ID into the systemd user environment from Hyprland. Enable the service after pairing. Disable it before uninstalling.
-
-The chip requires a focused empty accessible field whose name or description indicates a code. For inaccessible geometry, bind `notiq fill` using the same runtime environment. With ~/.local/bin on PATH, use this Hyprland binding.
+Use this binding to approve a fill from the keyboard. The same field checks apply to both the shortcut and the button.
 
 ```
 bind = SUPER SHIFT, O, exec, notiq fill
 ```
 
-The Linux helper checks the foreground PID, emptiness and focus again before insertion. Browser subprocesses and inaccessible fields may fail those checks. Hyprlock and logind lock hints are checked while an offer is active. Enable logind lock hints if using another locker.
+The foreground PID must match the accessible field's process. Browser subprocesses can fail this check. The agent checks Hyprlock and logind lock hints during offers. Configure logind lock hints if using another locker.
 
-## macOS
+### macOS on Apple Silicon
 
-For source builds, install Blood, Xcode Command Line Tools and Homebrew openssl@3, then run `make package/desktop`. The archive includes libcrypto. Install qrencode with Homebrew for pairing. Extract Notiq.app into /Applications and run `/Applications/Notiq.app/Contents/MacOS/notiq pair`. After pairing, install com.hisbaan.notiq.plist in ~/Library/LaunchAgents. Enable Accessibility and notifications for the agent. Local ad-hoc signing can require renewed consent after upgrades. This path still needs testing on Apple Silicon.
+Install `qrencode` with Homebrew. Source builds also require Xcode Command Line Tools and Homebrew `openssl@3`. The archive bundles libcrypto.
 
-## Removing
+Place `Notiq.app` in `/Applications`. Use `/Applications/Notiq.app/Contents/MacOS/notiq` for the commands below. Grant Accessibility and notification access to the agent. Ad-hoc signing can require renewed consent after upgrades.
 
-Disable the user service or unload the launch agent. Unpair locally and on Android. Delete the installed unit or plist and the local build products. The ~/.local/state/notiq directory contains private IPC and replay metadata only.
+For automatic startup after pairing, install [com.hisbaan.notiq.plist](macos/com.hisbaan.notiq.plist) in `~/Library/LaunchAgents/` and load it in the graphical login session.
 
-## Integration tests
+## Connect a phone
 
-The desktop test suite builds a temporary copy of the relay executable and runs it on an OS-assigned loopback port. The test uses HTTP and WebSocket directly. Production clients still require HTTPS and WSS. Run `(cd desktop && BLOOD_NO_VERDICT_CACHE=1 blood test -k "loopback delivery")` from the repository root to force a fresh run after relay changes.
+1. Run `notiq doctor` to check platform services. Use `notiq demo` to try a synthetic code in a simulated terminal field without pairing.
+2. Set up the relay. Run `notiq pair` in a private terminal and enter the relay hostname and reader token. The QR contains credentials and expires in two minutes. Keep the whole QR visible and private.
+3. In Notiq on Android, open **Settings → Desktop sync → Scan desktop QR**. Check the hostname before choosing **Share codes with this desktop**. Confirm that the terminal reports success. If pairing fails on either end, remove the pairing on both devices before retrying.
+4. Start `notiq daemon` in the foreground or use the platform's startup service. Run `notiq status` from another terminal. `notiq pause` discards the pending offer and suppresses offers until `notiq resume` or a daemon restart.
 
-For a native Linux smoke test run `(cd protocol/fixture && blood run)` in the desktop Nix shell under Hyprland with dbus-run-session available. It creates a temporary accessibility bus, opens a GTK verification field, simulates approval and checks the inserted synthetic value. It does not change system settings.
+Codes expire two minutes after the original message timestamp. Keep both clocks synchronized. If another code arrives while an offer is pending, the daemon clears the offer and suppresses competing codes to avoid choosing the wrong one. Acknowledging a delivery does not indicate that the field was filled.
+
+## Disconnect
+
+Disable the user service or unload the launch agent. Run `notiq unpair` and remove the pairing on Android. If the desktop cannot reach the relay to revoke publishing access, rotate the relay credentials. Remove the installed files and startup configuration when uninstalling.
+
+## Implementation and testing
+
+The [Blood workspace](workspace.blood) shares CLI, pairing, transport and offer logic through [core](core/). [Linux](linux/platform.blood) and [macOS](macos/platform.blood) implement the [Platform service](core/platform.blood) and store credentials in Secret Service and Keychain respectively. Commands reach the daemon over a private Unix socket under `~/.local/state/notiq`. The [protocol](../protocol/README.md) describes the encrypted messages and replay records.
+
+Run `blood pkg fetch`, `blood check` and `blood test` in this directory. The loopback test builds the relay in a temporary directory and exercises HTTP and WebSocket on an OS-assigned port. To force a fresh run, use `BLOOD_NO_VERDICT_CACHE=1 blood test -k "loopback delivery"`.
+
+For a Linux smoke test, run `(cd protocol/fixture && blood run)` from the repository root in the desktop Nix shell under Hyprland with `dbus-run-session` available. The fixture creates a private accessibility bus, opens a GTK verification field, simulates approval and checks the inserted synthetic value.

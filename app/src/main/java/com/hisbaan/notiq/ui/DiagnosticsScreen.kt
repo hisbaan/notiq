@@ -47,7 +47,7 @@ class DiagnosticsActions(
     val clearLog: () -> Unit,
 )
 
-/** Everything the listener reads, events, and the Phase 0 experiments. */
+/** Inspect notification content, listener events and access controls. */
 @Composable
 fun DiagnosticsScreen(state: DiagnosticsState, actions: DiagnosticsActions, onBack: () -> Unit) {
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
