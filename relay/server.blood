@@ -43,7 +43,7 @@ needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
     false
 }
 
-// The upstream proxy terminates TLS. Process only one bounded HTTP request per loopback connection.
+// The upstream proxy terminates TLS. Process only one bounded HTTP request per connection.
 fn request(mut server: Server, fd: std.os.Fd, occupied: bool) -> bool
 needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
     let buf = std.bytes.Bytes.new()
@@ -175,7 +175,8 @@ pub fn main() needs { std.sys.Env, std.sys.Net, std.sys.Clock, std.sys.Stdio, st
         }
     }
     let server = Server { reader }
-    let listener = std.sys.Net.listen(.V4 { ip: std.sys.Ipv4Addr { addr: 0x7f000001 }, port }, std.sys.ListenOptions {})?
+    let addr: u32 = if (std.sys.Env.var("NOTIQ_BIND_ALL") ?? "") == "1" { 0 } else { 0x7f000001 }
+    let listener = std.sys.Net.listen(.V4 { ip: std.sys.Ipv4Addr { addr }, port }, std.sys.ListenOptions {})?
     defer { std.sys.Net.close(move listener) ?? () }
     std.sys.Net.set_nonblocking(listener, true)?
     // Let a parent process discover the OS-assigned port without racing another listener.

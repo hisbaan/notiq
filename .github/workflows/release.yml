@@ -1,0 +1,125 @@
+name: Notiq packages
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Package to build (use Publish Docker image for the relay)
+        type: choice
+        options: [all, android, linux, macos]
+        default: all
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.name.outputs.tag }}
+    steps:
+      - id: name
+        env:
+          RELEASE: ${{ github.event.release.tag_name }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == release ]]; then
+            [[ "$RELEASE" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]] || exit 1
+            echo "tag=$RELEASE" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
+          fi
+
+  desktop:
+    needs: version
+    if: inputs.target != 'android'
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJSON(inputs.target == 'linux' && '["linux"]' || inputs.target == 'macos' && '["macos"]' || '["linux","macos"]') }}
+    runs-on: ${{ matrix.platform == 'macos' && 'macos-latest' || 'ubuntu-24.04' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install native dependencies and Blood
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            brew install openssl@3
+            platform=macos-arm64
+            digest=c25990eff1787df0a1be04a66173f5f46c32d0c9c90766ec3b28a70d6f17d5c4
+          else
+            sudo apt-get update
+            sudo apt-get install -y clang lld libgtk-layer-shell-dev libgtk-3-dev libatspi2.0-dev libssl-dev
+            platform=linux-x86_64
+            digest=f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b
+          fi
+          mkdir "$RUNNER_TEMP/blood"
+          cd "$RUNNER_TEMP/blood"
+          curl -fsSL "https://github.com/anomalyco/blood/releases/download/v0.0.22/blood-0.0.22-$platform.tar.gz" -o blood.tar.gz
+          echo "$digest  blood.tar.gz" | shasum -a 256 -c -
+          tar xzf blood.tar.gz
+          echo "$PWD" >> "$GITHUB_PATH"
+      - run: make package/desktop
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.platform }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  android:
+    needs: version
+    if: github.event_name == 'release' || inputs.target == 'all' || inputs.target == 'android'
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager 'platforms;android-37.0' 'build-tools;37.0.0'
+      - if: github.event_name == 'workflow_dispatch'
+        run: |
+          make build/android
+          mkdir -p dist
+          cp app/build/outputs/apk/debug/app-debug.apk "dist/notiq-$TAG-debug.apk"
+      - if: github.event_name == 'release'
+        name: Sign release APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.NOTIQ_KEYSTORE_BASE64 }}
+          NOTIQ_KEYSTORE: ${{ runner.temp }}/notiq.jks
+          NOTIQ_STORE_PASSWORD: ${{ secrets.NOTIQ_STORE_PASSWORD }}
+          NOTIQ_KEY_ALIAS: ${{ secrets.NOTIQ_KEY_ALIAS }}
+          NOTIQ_KEY_PASSWORD: ${{ secrets.NOTIQ_KEY_PASSWORD }}
+          NOTIQ_VERSION_CODE: ${{ github.run_number }}
+        run: |
+          umask 077
+          echo "$KEYSTORE_BASE64" | base64 --decode > "$NOTIQ_KEYSTORE"
+          make package/android
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: dist/*.apk
+          if-no-files-found: error
+
+  upload:
+    if: github.event_name == 'release'
+    needs: [desktop, android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - name: Attach packages and checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          sha256sum -- *.apk *.tar.gz > SHA256SUMS
+          gh release upload "$TAG" ./*.apk ./*.tar.gz SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
