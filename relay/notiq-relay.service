@@ -1,0 +1,18 @@
+[Unit]
+Description=Notiq mailbox
+After=network.target
+
+[Service]
+WorkingDirectory=/opt/notiq/relay
+EnvironmentFile=/etc/notiq-relay.env
+ExecStart=/opt/notiq/venv/bin/python3 transport.py
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+LimitCORE=0
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

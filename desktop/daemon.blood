@@ -1,0 +1,78 @@
+namespace desktop
+
+struct Session {
+    offer: Offer = Offer { digits: "", target: "", received_ms: 0 }
+    paused: bool = false
+    blocked_until: u64 = 0
+}
+
+fn clear_offer(mut session: Session) {
+    session.offer.digits = ""
+    session.offer.target = ""
+}
+
+fn handle(mut session: Session, line: str, now: u64) -> str {
+    if now < session.offer.received_ms || now - session.offer.received_ms >= 120000 {
+        clear_offer(mut session)
+    }
+    if line == "pause" || line == "resume" || line == "reset" {
+        clear_offer(mut session)
+        if line != "reset" { session.paused = line == "pause" }
+        return "ok"
+    }
+    if session.paused { return "paused" }
+    let fields = line.split(" ")
+    if fields.len() == 3 && fields[0] == "receive" {
+        let at = try { std.num.parse_u64(fields[1])? } catch {
+            std.Malformed { .. } => 0, std.Overflow { .. } => 0
+        }
+        if at > now || now - at >= 120000 || fields[2].len() < 4 || fields[2].len() > 10 { return "invalid" }
+        for c in fields[2].chars() { if c < 48 || c > 57 { return "invalid" } }
+        if !session.offer.digits.is_empty() || now < session.blocked_until {
+            clear_offer(mut session)
+            session.blocked_until = now + 120000
+            return "ambiguous"
+        }
+        session.offer = Offer { digits: fields[2].clone(), received_ms: at, target: "" }
+        return "notify"
+    }
+    if session.offer.digits.is_empty() { return "idle" }
+    if line == "blur" { session.offer.target = "" }
+    if fields.len() == 2 && fields[0] == "focus" { session.offer.target = fields[1].clone() }
+    if fields.len() == 2 && fields[0] == "fill" {
+        if consume(mut session.offer, now, fields[1], true) is .Some(value) { return "insert $value" }
+        return "idle"
+    }
+    "pending"
+}
+
+// The platform adapter serializes one request per reply over private pipes.
+fn engine() needs { std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let session = Session {}
+    loop {
+        let data = std.bytes.Bytes.new()
+        while data.len() == 0 || data.view_of()[data.len()-1] != 10 {
+            if std.sys.Stdio.read_in(mut data)? == 0 { return }
+            if data.len() > 1024 { return }
+        }
+        let request = try { data.to_str()? } catch { std.Malformed { .. } => "reset" }
+        let now = std.sys.Clock.wall().ns / 1000000
+        let reply = handle(mut session, request.trim(), now.to_u64())
+        std.sys.Stdio.write_out("$reply\n")?
+    }
+}
+
+test "daemon validates time, target, ambiguity and pause" {
+    let session = Session {}
+    assert handle(mut session, "receive 1 123456", 120001) == "invalid"
+    assert handle(mut session, "receive 120002 1234", 120001) == "invalid"
+    assert handle(mut session, "receive 120001 012345", 120001) == "notify"
+    assert handle(mut session, "focus a", 120002) == "pending"
+    assert handle(mut session, "fill a", 120003) == "insert 012345"
+    assert handle(mut session, "fill a", 120004) == "idle"
+    assert handle(mut session, "receive 120005 1234", 120005) == "notify"
+    assert handle(mut session, "receive 120006 5678", 120006) == "ambiguous"
+    assert handle(mut session, "fill a", 120007) == "idle"
+    assert handle(mut session, "pause", 120008) == "ok"
+    assert handle(mut session, "receive 120009 5678", 120009) == "paused"
+}

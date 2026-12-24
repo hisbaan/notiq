@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.StateFlow
 
 class NotiqApp : Application() {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    val desktop by lazy { DesktopSync(this) }
 
     private val _setup = MutableStateFlow(SetupStatus())
     val setup: StateFlow<SetupStatus> = _setup

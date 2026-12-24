@@ -1,0 +1,46 @@
+namespace desktop
+
+struct Offer {
+    digits: str
+    received_ms: u64
+    target: str
+}
+
+// A target identifies a particular focus session, even if the same field regains focus.
+fn consume(mut offer: Offer, now_ms: u64, focused: str, empty: bool) -> Option<str> {
+    if offer.digits.is_empty() { return .None }
+    if now_ms < offer.received_ms || now_ms - offer.received_ms >= 120000 ||
+        !empty || focused.is_empty() || focused != offer.target {
+        offer.digits = ""
+        return .None
+    }
+    let value = offer.digits.clone()
+    offer.digits = ""
+    .Some(value)
+}
+
+fn synthetic() -> Offer {
+    Offer { digits: "012345", received_ms: 0, target: "demo" }
+}
+
+test "fill once and preserve leading zero" {
+    let offer = synthetic()
+    assert consume(mut offer, 119999, "demo", true) == Option.Some("012345")
+    assert consume(mut offer, 119999, "demo", true) is .None
+}
+
+test "expiry includes the deadline" {
+    let offer = synthetic()
+    assert consume(mut offer, 120000, "demo", true) is .None
+}
+
+test "focus change cancels even if focus returns" {
+    let offer = synthetic()
+    assert consume(mut offer, 1, "other", true) is .None
+    assert consume(mut offer, 2, "demo", true) is .None
+}
+
+test "never overwrite a populated field" {
+    let offer = synthetic()
+    assert consume(mut offer, 0, "demo", false) is .None
+}

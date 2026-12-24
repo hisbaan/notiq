@@ -10,7 +10,7 @@ decisions here when they change.
 
 ## 0. Decisions
 
-- **Kotlin + Jetpack Compose, Android only.** Same stack and versions as doorman / orbit.
+- **Android uses Kotlin + Jetpack Compose.** Same stack and versions as doorman / orbit.
 - **Package:** `com.hisbaan.notiq`.
 - **Distribution:** personal sideload / GitHub releases, maybe F-Droid later. No Google
   Play Services or other proprietary dependencies.
@@ -29,7 +29,7 @@ decisions here when they change.
 - **Filling:** Bitwarden holds the autofill service slot (one per device), so no autofill.
   MVP: copy to clipboard (marked sensitive, auto-cleared) + Notiq's own notification with a
   Copy action. v1.1: opt-in accessibility service that fills the focused code field.
-- **No `INTERNET` permission** until desktop sync exists. Codes live in memory only, never
+- **Desktop sync is opt-in.** Only encrypted numeric codes leave a paired phone. Codes live in memory only, never
   in logs. Notification sources are allow-listed (messaging apps on by default).
 - **minSdk 33** (runtime `POST_NOTIFICATIONS`, `ClipDescription.EXTRA_IS_SENSITIVE`),
   compileSdk/targetSdk 37.
@@ -93,7 +93,7 @@ NotificationListener ─► Message ─► OTP extractor ─┬─ Clipboard (+ 
 :app    listener, Shizuku shell, actions, settings, Compose UI
 ```
 
-`:core` stays free of Android so a desktop client can reuse it (Kotlin Multiplatform later).
+`:core` stays free of Android and owns extraction. The proposed Blood desktop shares protocol fixtures.
 
 Build/dev env: `flake.nix` dev shell copied from doorman (JDK 17, Android SDK 37 via
 `androidenv`, aapt2 override for NixOS) + Gradle wrapper 9.8. AGP 9.4 (built-in Kotlin),
@@ -295,8 +295,8 @@ preview in the corner, and the fill chip.
 
 - Batching: cancel noisy notifications as they arrive, post a digest on a schedule;
   per-app rules. Optionally tap "Mark as read" on the source after copying a code.
-- Desktop sync: QR pairing, end-to-end encrypted push over LAN first, relay later. This is
-  where `INTERNET` gets added.
+- Desktop sync: see the [desktop and relay proposal](DESKTOP_PLAN.md) for QR pairing,
+  encrypted relay delivery across networks and clipboard-free fill. Pairing uses CAMERA and sync uses INTERNET.
 
 ## 4. Phase 0 results
 
