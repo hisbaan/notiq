@@ -1,0 +1,37 @@
+namespace fixture
+
+extern service Gtk {
+    fn init(argc: u64, argv: u64) -> i32 = "gtk_init_check"
+    fn window(kind: i32) -> u64 = "gtk_window_new"
+    fn entry() -> u64 = "gtk_entry_new"
+    fn accessible(obj: u64) -> u64 = "gtk_widget_get_accessible"
+    fn label(obj: u64, name: std.ffi.CStr) = "atk_object_set_name"
+    fn title(obj: u64, name: std.ffi.CStr) = "gtk_window_set_title"
+    fn add(window: u64, child: u64) = "gtk_container_add"
+    fn show(window: u64) = "gtk_widget_show_all"
+    fn focus(entry: u64) = "gtk_widget_grab_focus"
+    fn pump(context: u64, wait: i32) -> i32 = "g_main_context_iteration"
+    fn text(entry: u64) -> std.ffi.CStr = "gtk_entry_get_text"
+}
+
+pub fn main() {
+    provide { std.sys.Host, Gtk } {
+        if Gtk.init(0, 0) == 0 { std.sys.Process.exit(1); return }
+        let window = Gtk.window(0)
+        let entry = Gtk.entry()
+        Gtk.title(window, c"Notiq synthetic OTP test")
+        Gtk.label(Gtk.accessible(entry), c"Verification code")
+        Gtk.add(window, entry)
+        Gtk.show(window)
+        Gtk.focus(entry)
+        for i in 0..2500 {
+            for j in 0..32 { if Gtk.pump(0, 0) == 0 { break } }
+            if (Gtk.text(entry).to_str() ?? "") == "012345" {
+                std.sys.Stdio.eprintln("GTK field filled")
+                return
+            }
+            std.sys.Clock.sleep(std.time.Duration { ns: 10000000 })
+        }
+        std.sys.Process.exit(1)
+    }
+}

@@ -26,7 +26,7 @@ This is the active plan. [Design notes](docs/desktop.md) cover pairing, delivery
 
 The checklist above combines implementation and hardware acceptance. Open items have code in this branch and still need the checks below. See [setup](desktop/README.md) and the [wire format](protocol/README.md).
 
-- Blood owns the CLI, offer state machine and relay mailbox. Python adapters currently own system integration, pairing, transport and crypto library calls. Kotlin owns Android capture, consent, Keystore and POST delivery.
-- Verified on Linux with Blood 0.0.22, Android JVM tests and debug build, both Nix shells, local authenticated delivery, the shared crypto fixture and a real GTK field under Hyprland on an isolated AT-SPI bus. GTK approval was simulated. The regular user bus still needs AT-SPI activation.
+- Blood implements the entire desktop and relay, including native platform bindings, pairing, transport and OpenSSL calls. Hyprland and AT-SPI focus checks currently poll while an offer is pending. Kotlin owns Android capture, consent, Keystore and POST delivery.
+- Verified on Linux with Blood 0.0.22, Android JVM tests and debug build, both Nix shells, local authenticated delivery over TLS through Caddy, the shared crypto fixture and a real GTK field under Hyprland on an isolated AT-SPI bus. GTK approval was simulated. The regular user bus still needs AT-SPI activation.
 - Outstanding hardware checks include actual phone QR scanning and cross-network delivery, battery saver, lock/sleep transitions, clicking the chip, browser and Qt accessibility, mixed DPI, macOS packaging and permissions, upgrades and uninstall. No production service was deployed.
 - The first version supports one phone, one desktop and English numeric OTP fields. Concurrent offers suppress insertion. There is no reveal UI, code history, extension or settings window.

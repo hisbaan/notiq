@@ -5,7 +5,7 @@ After=network.target
 [Service]
 WorkingDirectory=/opt/notiq/relay
 EnvironmentFile=/etc/notiq-relay.env
-ExecStart=/opt/notiq/venv/bin/python3 transport.py
+ExecStart=/opt/notiq/relay/mailbox
 DynamicUser=yes
 NoNewPrivileges=yes
 ProtectSystem=strict

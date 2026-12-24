@@ -1,0 +1,131 @@
+namespace desktop
+
+extern service Terminal {
+    fn password(prompt: std.ffi.CStr) -> Option<std.ffi.CStr> = "getpass"
+}
+
+struct Config { host: str, reader: str, publisher: str, key: str }
+
+fn pipe_to(program: str, args: Vec<str>, input: str) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
+    cmd.args = args.clone()
+    let child = try { std.sys.spawn_stdin(cmd)? } catch { std.sys.IoError { .. } => return "" }
+    try { child.write_all(input)? } catch {
+        std.sys.IoError { .. } => { std.sys.PipeChild.abort(move child); return "" }
+    }
+    let result = try { std.sys.PipeChild.close(move child)? } catch { std.sys.IoError { .. } => return "" }
+    if result.status != .Code(0) { return "" }
+    if result.stdout.is_empty() { return "ok" }
+    result.stdout.clone()
+}
+
+fn wall_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.wall().ns.to_u64() / 1000000 }
+fn deadline() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() + 5000000000 }
+
+fn receive(mut ws: http.WsConn, until: u64) -> str
+needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { http.WsConnError } {
+    while std.sys.Clock.now() < until {
+        match ws.next_event(until)? {
+            .Some(.Message(.Text(value))) => return value.clone()
+            .None | .Some(.Closed(_)) => return ""
+            _ => ()
+        }
+    }
+    ""
+}
+
+fn connect(config: Config) -> http.WsConn
+needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
+fails { http.WsConnError } {
+    http.WsConn.connect("wss://${config.host}/v1/receive", [("Authorization", "Bearer ${config.reader}")], .None, http.WsDialConfig {})?
+}
+
+fn register(mut ws: http.WsConn, publisher: str) -> bool
+needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { http.WsConnError } {
+    ws.send_text(publisher, deadline())?
+    receive(mut ws, deadline())? == "ready"
+}
+
+fn pair(mut ws: http.WsConn, config: Config) -> bool
+needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process, Crypto, Native }
+fails { http.WsConnError, std.sys.IoError } {
+    let expires = wall_ms() + 120000
+    let qr = pipe_to("qrencode", ["-t", "UTF8"], "notiq1 ${config.host} ${config.publisher} ${config.key} $expires")
+    if qr.is_empty() { return false }
+    std.sys.Stdio.write_out("\x1b[?1049hConfirm ${config.host} on your phone. QR expires in two minutes.\n$qr")?
+    defer { std.sys.Stdio.write_out("\x1b[?1049l") ?? () }
+    let until = std.sys.Clock.now() + 120000000000
+    while wall_ms() < expires {
+        let frame = receive(mut ws, until)?
+        if frame.is_empty() { return false }
+        let message = open_frame(config.key, frame)
+        let parts = message.split(" ")
+        if parts.len() == 2 && parts[0] == "pair" && parts[1].len() == 43 && wall_ms() < expires {
+            let saved = store_secret("${config.host} ${config.reader} ${config.publisher} ${parts[1]}")
+            if saved { ws.send_text("ack", deadline())? }
+            return saved
+        }
+        ws.send_text("ack", deadline())?
+    }
+    false
+}
+
+fn prompt() -> Option<Config> needs { Terminal, std.sys.Random, std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("Relay host (without https://): ")?
+    let buf = std.bytes.Bytes.new()
+    if std.sys.Stdio.read_in(mut buf)? == 0 { return .None }
+    let host = (buf.to_str() ?? "").trim()
+    if host.is_empty() || host.len() > 253 { return .None }
+    for c in host.chars() {
+        if !(c >= 65 && c <= 90 || c >= 97 && c <= 122 || c >= 48 && c <= 57 || c == 45 || c == 46 || c == 58) { return .None }
+    }
+    let .Some(pass) = Terminal.password(c"Relay reader token: ") else { return .None }
+    let reader = pass.to_str() ?? ""
+    if reader.len() != 64 { return .None }
+    for c in reader.chars() { if !(c >= 48 && c <= 57 || c >= 97 && c <= 102) { return .None } }
+    let publisher = std.enc.hex_32(std.crypto.sha256(std.sys.Random.bytes(32) ?? return .None))
+    let key = encode(std.sys.Random.bytes(32) ?? return .None)
+    .Some(Config { host, reader, publisher, key })
+}
+
+test "loopback delivery" {
+    provide { std.sys.Host, http.DnsLookup, Crypto } {
+        if std.sys.Env.var("NOTIQ_TEST_CA") is .Some(path) {
+            let pem = std.sys.Fs.read(path)?
+            let qr = pipe_to("qrencode", ["-t", "UTF8"], "notiq1 test")
+            assert qr.contains("\n")
+            provide { std.sys.TlsRoots.Test } {
+                std.sys.TlsRoots.TestControl.set_pem(pem)
+                let token = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                let publisher = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                let ws = http.WsConn.connect("wss://127.0.0.1:18712/v1/receive", [("Authorization", "Bearer $token")], .None,
+                    http.WsDialConfig { allow_private_ips: true })?
+                defer http.WsConn.abort(move ws)
+                assert register(mut ws, publisher)?
+                let frame = std.sys.Fs.read_text("../protocol/vector.txt")?.trim()
+                let timeout = try { let _ = ws.next_event(std.sys.Clock.now() + 75000000)?; false } catch {
+                    http.WsConnError.Transport(.Timeout {}) => true
+                    _ => false
+                }
+                assert timeout
+                assert post_test("wrong", frame)?.contains("403")
+                assert post_test(publisher, frame)?.contains("204")
+                assert post_test(publisher, frame)?.contains("204")
+                assert post_test(publisher, "different")?.contains("429")
+                let received = receive(mut ws, deadline())?
+                assert received == frame
+                assert open_frame("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8", received) == "receive 1700000000000 012345"
+                ws.send_text("ack", deadline())?
+            }
+        }
+    }
+}
+
+priv fn post_test(token: str, payload: str) -> str needs { std.sys.Net } fails { std.sys.IoError } {
+    let fd = std.sys.Net.connect(.V4 { ip: std.sys.Ipv4Addr { addr: 0x7f000001 }, port: 8711 }, .None)?
+    defer { std.sys.Net.close(move fd) ?? () }
+    std.sys.Net.send(fd, "POST /v1/code HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer $token\r\nContent-Length: ${payload.len()}\r\n\r\n$payload")?
+    let data = std.bytes.Bytes.new()
+    let _ = std.sys.Net.recv_upto(fd, mut data, 512)?
+    data.to_str() ?? ""
+}

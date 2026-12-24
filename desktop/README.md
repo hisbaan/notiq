@@ -1,21 +1,21 @@
 # Notiq desktop
 
-Use Blood 0.0.22 on the host. Run these from the checkout root. The desktop and relay are separate Blood builds. Keep the binaries alongside their Python adapters.
+Use Blood 0.0.22 on the host. Run these from the checkout root. The desktop and relay are separate Blood builds. Both use the pinned Blood HTTP package. On Linux, build and run the desktop from its Nix shell so the native linker and loader can find the platform libraries.
 
 ```sh
+nix develop .#desktop
 (cd desktop && blood check && blood test && blood build -o notiq)
 (cd relay && blood check && blood test && blood build -o mailbox)
-nix develop .#desktop
 desktop/notiq doctor
 desktop/notiq demo
-python3 protocol/test_delivery.py
+sh protocol/test_delivery.sh
 ```
 
 The demo requests a notification and accepts `fill` for two minutes in a simulated terminal field. Only the fixed demo uses terminal output for digits. Real offers never touch the clipboard.
 
 ## Hyprland
 
-Use the active Hyprland session with hyprctl, loginctl, a notification server and an unlocked Secret Service collection. On NixOS enable [services.gnome.at-spi2-core.enable](https://mynixos.com/nixpkgs/option/services.gnome.at-spi2-core.enable) and restart the graphical session if org.a11y.Bus is unavailable. The Nix shell supplies Python, GTK, layer-shell, AT-SPI bindings and qrencode. Elsewhere use Python 3.11+ with requirements.txt, GTK 3, gtk-layer-shell, the associated GI typelibs, AT-SPI, procps, libnotify and qrencode.
+Use the active Hyprland session with hyprctl, loginctl, a notification server and an unlocked Secret Service collection. On NixOS enable [services.gnome.at-spi2-core.enable](https://mynixos.com/nixpkgs/option/services.gnome.at-spi2-core.enable) and restart the graphical session if org.a11y.Bus is unavailable. The Nix shell supplies OpenSSL 3, GTK 3, gtk-layer-shell, AT-SPI, libnotify, libsecret, procps, qrencode and Caddy. Outside Nix, install those libraries with their development files and the notify-send, secret-tool, pgrep and qrencode tools. Caddy is needed on the desktop only for the isolated TLS test.
 
 1. Set up [the relay](../relay/README.md). Run `desktop/notiq pair` in a private terminal. Enter the relay hostname and reader token. Keep the terminal large enough to show the whole QR and never share it.
 2. In Android settings choose **Desktop sync → Scan desktop QR**. Check the hostname and confirm. Wait for the terminal to report success. If either side fails, remove the pairing on both and retry.
@@ -32,7 +32,7 @@ The Linux helper checks the foreground PID, emptiness and focus again before ins
 
 ## macOS
 
-Install qrencode and Blood, create a Python 3.11+ virtual environment at .venv, activate it and install desktop/requirements.txt. Run `sh desktop/bundle-macos.sh` and use the bundled binary under build/Notiq.app/Contents/MacOS for pairing. Install the generated plist in ~/Library/LaunchAgents after pairing. It references the checkout and virtual environment. Enable Accessibility for the agent or interpreter that macOS identifies, and allow notifications for the scripting helper. Local ad-hoc signing can require renewed consent after upgrades. This path still needs testing on Apple Silicon.
+Install Blood, Xcode Command Line Tools and Homebrew packages qrencode and openssl@3. Run `sh desktop/bundle-macos.sh` and use the bundled binary under build/Notiq.app/Contents/MacOS for pairing. Install the generated plist in ~/Library/LaunchAgents after pairing. It references the checkout. Enable Accessibility and notifications for the agent. Local ad-hoc signing can require renewed consent after upgrades. This path still needs testing on Apple Silicon.
 
 ## Removing
 

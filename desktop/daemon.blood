@@ -46,21 +46,6 @@ fn handle(mut session: Session, line: str, now: u64) -> str {
     "pending"
 }
 
-// The platform adapter serializes one request per reply over private pipes.
-fn engine() needs { std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
-    let session = Session {}
-    loop {
-        let data = std.bytes.Bytes.new()
-        while data.len() == 0 || data.view_of()[data.len()-1] != 10 {
-            if std.sys.Stdio.read_in(mut data)? == 0 { return }
-            if data.len() > 1024 { return }
-        }
-        let request = try { data.to_str()? } catch { std.Malformed { .. } => "reset" }
-        let now = std.sys.Clock.wall().ns / 1000000
-        let reply = handle(mut session, request.trim(), now.to_u64())
-        std.sys.Stdio.write_out("$reply\n")?
-    }
-}
 
 test "daemon validates time, target, ambiguity and pause" {
     let session = Session {}

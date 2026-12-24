@@ -1,0 +1,149 @@
+namespace desktop
+
+fn command(path: str, name: str) -> str needs { std.sys.Unix, std.sys.Net } {
+    let fd = try { std.sys.Unix.connect(path)? } catch { std.sys.IoError { .. } => return "" }
+    defer { std.sys.Net.close(move fd) ?? () }
+    try { std.sys.Net.send(fd, name)? } catch { std.sys.IoError { .. } => return "" }
+    let data = std.bytes.Bytes.new()
+    let _ = std.sys.Net.recv_upto(fd, mut data, 64) ?? 0
+    data.to_str() ?? ""
+}
+
+struct Agent {
+    session: Session = Session {}
+    ui: Surface = Surface {}
+    stop: bool = false
+    previous: u64 = 0
+}
+
+fn tick(mut agent: Agent, listener: std.os.Fd, online: bool)
+needs { std.Unsafe, std.sys.Net, std.sys.Clock, std.sys.Process, Native } {
+    let now = wall_ms()
+    if now < agent.previous || now - agent.previous > 3000 { clear_offer(mut agent.session) }
+    agent.previous = now
+    let status = handle(mut agent.session, "status", now)
+    let fd = try { std.sys.Net.accept_nonblocking(listener)? } catch {
+        std.sys.IoError { .. } => { let _ = platform(mut agent.ui, mut agent.session, false); return }
+    }
+    defer { std.sys.Net.close(move fd) ?? () }
+    let data = std.bytes.Bytes.new()
+    for i in 0..10 {
+        if (std.sys.Net.recv_upto(fd, mut data, 64) ?? 0) > 0 { break }
+        std.sys.Clock.sleep(std.time.Duration { ns: 1000000 })
+    }
+    let name = data.to_str() ?? ""
+    let result = if name == "status" {
+        if online { "online $status" } else { "offline $status" }
+    } else if name == "fill" {
+        if platform(mut agent.ui, mut agent.session, true) { "filled" } else { "No active offer" }
+    } else if name == "pause" || name == "resume" || name == "unpair" {
+        agent.stop = name == "unpair"
+        handle(mut agent.session, if agent.stop { "pause" } else { name.clone() }, now)
+    } else { "unsupported" }
+    std.sys.Net.send(fd, result) ?? ()
+}
+
+fn fresh(dir: str, frame: str) -> bool needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let path = "$dir/replays"
+    let digest = std.enc.hex_32(std.crypto.sha256(frame))
+    let now = wall_ms()
+    let seen = std.sys.Fs.read_text(path) ?? ""
+    let kept = ""
+    for line in seen.lines() {
+        let parts = line.split(" ")
+        if parts.len() == 2 && (std.num.parse_u64(parts[0]) ?? 0) > now {
+            if parts[1] == digest { return false }
+            kept.push("$line\n")
+        }
+    }
+    kept.push("${now+180000} $digest\n")
+    std.sys.write_text(path, kept)?
+    true
+}
+
+fn online(mut agent: Agent, listener: std.os.Fd, dir: str, config: Config)
+needs { std.Unsafe, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.sys.Fs, std.sys.Process, Native, Crypto }
+fails { http.WsConnError, std.sys.IoError } {
+    let ws = connect(config)?
+    defer http.WsConn.abort(move ws)
+    if !register(mut ws, config.publisher)? { return }
+    pump(mut agent, listener, dir, config, mut ws)?
+}
+
+fn pump(mut agent: Agent, listener: std.os.Fd, dir: str, config: Config, mut ws: http.WsConn)
+needs { std.Unsafe, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Process, Native, Crypto }
+fails { http.WsConnError, std.sys.IoError } {
+    while !agent.stop {
+        tick(mut agent, listener, true)
+        if agent.stop { break }
+        let frame = try { receive(mut ws, std.sys.Clock.now() + 75000000)? } catch {
+            http.WsConnError.Transport(.Timeout {}) => continue
+            http.WsConnError.Protocol(_) | http.WsConnError.Transport(_) => return
+        }
+        if frame.is_empty() { return }
+        let message = open_frame(config.key, frame)
+        if message.starts_with("receive ") && fresh(dir, frame)? {
+            let result = handle(mut agent.session, message, wall_ms())
+            if result == "notify" { let _ = notify(false) }
+        }
+        ws.send_text("ack", deadline())?
+    }
+}
+
+fn run(cmd: str) -> bool
+needs { std.Unsafe, std.sys.Unix, std.sys.Env, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.sys.Fs, std.sys.Process, Native, Crypto, Terminal }
+fails { std.sys.IoError } {
+    let .Some(home) = std.sys.Env.var("HOME") else { return false }
+    let dir = "$home/.local/state/notiq"
+    let path = "$dir/control"
+    if cmd != "daemon" && cmd != "pair" {
+        let reply = command(path, cmd)
+        if cmd != "unpair" {
+            if reply.is_empty() { std.sys.Stdio.eprintln("Daemon is not running"); return false }
+            std.sys.Stdio.write_out("$reply\n")?
+            return reply != "No active offer"
+        }
+    }
+    std.sys.Fs.make_dir_all(dir)?
+    if !run_tool("chmod", ["700", dir.clone()]) { return false }
+    let lock = std.sys.Fs.open("$dir/lock", .ReadWriteCreateNoFollow)?
+    defer { std.sys.Fs.close(move lock) ?? () }
+    // A running daemon acknowledges unpair just before closing its WebSocket and releasing this lock.
+    std.sys.Fs.lock(lock, if cmd == "unpair" { .Exclusive } else { .ExclusiveNonBlocking })?
+    let record = load_secret()
+    if cmd == "pair" {
+        if !record.is_empty() { std.sys.Stdio.eprintln("Unpair the existing phone first."); return false }
+        let .Some(config) = prompt()? else { return false }
+        let ws = try { connect(config)? } catch { _ => { std.sys.Stdio.eprintln("Relay connection failed"); return false } }
+        defer http.WsConn.abort(move ws)
+        let ok = (register(mut ws, config.publisher) ?? false) && (pair(mut ws, config) ?? false)
+        std.sys.Stdio.write_out(if ok { "Paired. Start notiq daemon.\n" } else { "Pairing failed.\n" })?
+        return ok
+    }
+    let fields = if record.starts_with("[") {
+        std.json.decode<Vec<str>>(record) ?? []
+    } else { record.split(" ") }
+    if fields.len() != 4 { std.sys.Stdio.eprintln("No pairing available. Check the key store or run notiq pair."); return false }
+    let config = Config { host: fields[0].clone(), reader: fields[1].clone(), publisher: fields[2].clone(), key: fields[3].clone() }
+    if cmd == "unpair" {
+        if !forget_secret() { return false }
+        let ws = try { connect(config)? } catch { _ => { std.sys.Stdio.eprintln("Removed locally. Rotate relay credentials."); return true } }
+        defer http.WsConn.abort(move ws)
+        let rotated = std.enc.hex_32(std.crypto.sha256(std.sys.Random.bytes(32) ?? return false))
+        return register(mut ws, rotated) ?? false
+    }
+    std.sys.Fs.remove(path) ?? ()
+    let listener = std.sys.Unix.listen_with_mode(path, 8, 384)?
+    defer { std.sys.Net.close(move listener) ?? (); std.sys.Fs.remove(path) ?? () }
+    std.sys.Net.set_nonblocking(listener, true)?
+    let agent = Agent {}
+    while !agent.stop {
+        online(mut agent, listener, dir, config) ?? ()
+        for i in 0..30 {
+            if agent.stop { break }
+            tick(mut agent, listener, false)
+            std.sys.Clock.sleep(std.time.Duration { ns: 100000000 })
+        }
+    }
+    true
+}

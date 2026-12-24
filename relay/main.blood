@@ -39,19 +39,6 @@ fn dispatch(mut box: Mailbox, request: str, now: u64) -> str {
     "ok"
 }
 
-pub fn main() needs { std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
-    let box = Mailbox { queue: Vec.new() }
-    loop {
-        let data = std.bytes.Bytes.new()
-        while data.len() == 0 || data.view_of()[data.len()-1] != 10 {
-            if std.sys.Stdio.read_in(mut data)? == 0 { return }
-            if data.len() > 1024 { return }
-        }
-        let request = try { data.to_str()? } catch { std.Malformed { .. } => "invalid" }
-        let reply = dispatch(mut box, request.trim(), std.sys.Clock.now() / 1000000)
-        std.sys.Stdio.write_out("$reply\n")?
-    }
-}
 
 test "reconnect returns the same head until matched acknowledgement" {
     let box = Mailbox { queue: Vec.new() }

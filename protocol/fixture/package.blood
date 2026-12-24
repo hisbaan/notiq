@@ -1,0 +1,10 @@
+Package {
+    name: "fixture"
+    version: "0.1.0"
+    toolchain: "0.0.22"
+    entry: "fixture.main"
+    ffi: Ffi {
+        symbols: ["gtk_*", "g_main_context_iteration", "atk_object_set_name"]
+        linux: Link { libs: ["gtk-3", "glib-2.0", "atk-1.0"] }
+    }
+}
