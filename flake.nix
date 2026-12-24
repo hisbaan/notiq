@@ -35,7 +35,7 @@
           LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath (with pkgs; [ openssl gtk3 gtk-layer-shell at-spi2-core glib ]);
           NOTIQ_ATSPI = "${pkgs.at-spi2-core}";
           packages = with pkgs; [
-            qrencode libnotify procps libsecret caddy openssl
+            qrencode libnotify procps libsecret openssl
           ];
         };
 

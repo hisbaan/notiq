@@ -167,10 +167,19 @@ pub fn main() needs { std.sys.Env, std.sys.Net, std.sys.Clock, std.sys.Stdio, st
         std.sys.Process.exit(1)
         return
     }
+    let port = try { std.num.parse_u16(std.sys.Env.var("NOTIQ_PORT") ?? "8711")? } catch {
+        std.Malformed { .. } | std.Overflow { .. } => {
+            std.sys.Stdio.eprintln("NOTIQ_PORT must be an IPv4 port number")
+            std.sys.Process.exit(1)
+            return
+        }
+    }
     let server = Server { reader }
-    let listener = std.sys.Net.listen(.V4 { ip: std.sys.Ipv4Addr { addr: 0x7f000001 }, port: 8711 }, std.sys.ListenOptions {})?
+    let listener = std.sys.Net.listen(.V4 { ip: std.sys.Ipv4Addr { addr: 0x7f000001 }, port }, std.sys.ListenOptions {})?
     defer { std.sys.Net.close(move listener) ?? () }
     std.sys.Net.set_nonblocking(listener, true)?
+    // Let a parent process discover the OS-assigned port without racing another listener.
+    if port == 0 { std.sys.Stdio.write_out("${std.sys.Net.local_port(listener)?}\n")? }
     while true {
         let _ = dispatch(mut server.box, "get", now())
         let fd = try { std.sys.Net.accept_nonblocking(listener)? } catch {
