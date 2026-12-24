@@ -2,12 +2,10 @@
 # Build a local login agent. Run from the repository root on macOS.
 set -eu
 test "$(uname)" = Darwin
-sh desktop/macos/prepare.sh
 export LIBRARY_PATH="$(brew --prefix openssl@3)/lib:${LIBRARY_PATH:-}"
-(cd build/macos && blood build -o notiq)
 contents="$PWD/build/Notiq.app/Contents"
 mkdir -p "$contents/MacOS"
-cp build/macos/notiq "$contents/MacOS/"
+(cd desktop && blood build macos.main -o "$contents/MacOS/notiq")
 cat > "$contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>

@@ -11,11 +11,10 @@ app/                       existing Android app, plus a sync action and pairing 
 core/                      existing Kotlin extraction, filtering and field rules
 protocol/                  versioned wire format, synthetic fixtures and negative cases
 desktop/
-  package.blood            pin a tested compiler in the desktop project
-  daemon/                  connection, in-memory offers, expiry, notification and fill policy
-  cli/                     notiq pair | status | pause | resume | unpair | doctor
-  platform/macos/          app bundle, login item, notifications, Keychain, Accessibility
-  platform/linux/          user service, desktop notifications, Secret Service, AT-SPI
+  workspace.blood          compiler pin, workspace members and dependency grants
+  core/                    shared CLI, transport, offer policy and Platform service
+  linux/                   Hyprland, GTK layer-shell, Secret Service and AT-SPI
+  macos/                   AppKit, Keychain and Accessibility
   browser/                 extension and native messaging host if browser spike succeeds
   settings/                optional configuration window later
 relay/                     separately deployable mailbox service and deployment example

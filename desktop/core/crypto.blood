@@ -1,6 +1,6 @@
 namespace desktop
 
-extern service Crypto {
+pub extern service Crypto {
     fn new_ctx() -> u64 = "EVP_CIPHER_CTX_new"
     fn free(ctx: u64) = "EVP_CIPHER_CTX_free"
     fn aes() -> u64 = "EVP_aes_256_gcm"

@@ -1,1 +1,10 @@
-Package { name: "macos" }
+Package {
+    name: "macos"
+    version: "0.1.0"
+    entry: "macos.main"
+    deps: [Dep { name: "desktop", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Env] }]
+    ffi: Ffi {
+        symbols: ["AX*", "Sec*", "CF*", "objc_*", "sel_*", "CG*", "memcpy"]
+        macos: Link { libs: ["objc"], frameworks: ["AppKit", "ApplicationServices", "Security", "CoreFoundation"] }
+    }
+}

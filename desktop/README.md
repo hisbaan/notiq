@@ -1,10 +1,10 @@
 # Notiq desktop
 
-Use Blood 0.0.22 on the host. Run these from the checkout root. The desktop and relay are separate Blood builds. Both use the pinned Blood HTTP package. On Linux, build and run the desktop from its Nix shell so the native linker and loader can find the platform libraries.
+Use Blood 0.0.22 on the host. Run these from the checkout root. The desktop workspace and the separate relay package both use the pinned Blood HTTP package. On Linux, build and run the desktop from its Nix shell so the native linker and loader can find the platform libraries.
 
 ```sh
 nix develop .#desktop
-(cd desktop && blood check && blood test && blood build -o notiq)
+(cd desktop && blood check && blood test && blood build linux.main -o notiq)
 (cd relay && blood check && blood test && blood build -o mailbox)
 desktop/notiq doctor
 desktop/notiq demo
@@ -12,6 +12,12 @@ sh protocol/test_delivery.sh
 ```
 
 The demo requests a notification and accepts `fill` for two minutes in a simulated terminal field. Only the fixed demo uses terminal output for digits. Real offers never touch the clipboard.
+
+## Workspace
+
+The shared `desktop` package lives in [core/](core/). It defines [the Platform service](core/platform.blood) and owns the CLI, pairing, relay connection and offer policy. [Linux](linux/platform.blood) and [macOS](macos/platform.blood) each provide their own layer, native bindings and entry point. Both targets use the same workspace lockfile.
+
+From this directory, `blood check` checks both targets. With OpenSSL 3 available to the linker, `blood test -k desktop.` selects just the shared tests. Build the platform entry point on the matching OS with `blood build linux.main -o notiq` or `blood build macos.main -o notiq`. The macOS bundling script builds directly into the app bundle.
 
 ## Hyprland
 

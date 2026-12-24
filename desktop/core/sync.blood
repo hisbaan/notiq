@@ -1,12 +1,12 @@
 namespace desktop
 
-extern service Terminal {
+pub extern service Terminal {
     fn password(prompt: std.ffi.CStr) -> Option<std.ffi.CStr> = "getpass"
 }
 
 struct Config { host: str, reader: str, publisher: str, key: str }
 
-fn pipe_to(program: str, args: Vec<str>, input: str) -> str needs { std.sys.Process } {
+pub fn pipe_to(program: str, args: Vec<str>, input: str) -> str needs { std.sys.Process } {
     let cmd = std.sys.command(program)
     cmd.args = args.clone()
     let child = try { std.sys.spawn_stdin(cmd)? } catch { std.sys.IoError { .. } => return "" }
@@ -19,7 +19,7 @@ fn pipe_to(program: str, args: Vec<str>, input: str) -> str needs { std.sys.Proc
     result.stdout.clone()
 }
 
-fn wall_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.wall().ns.to_u64() / 1000000 }
+pub fn wall_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.wall().ns.to_u64() / 1000000 }
 fn deadline() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() + 5000000000 }
 
 fn receive(mut ws: http.WsConn, until: u64) -> str
@@ -47,7 +47,7 @@ needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { http.
 }
 
 fn pair(mut ws: http.WsConn, config: Config) -> bool
-needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process, Crypto, Native }
+needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process, Crypto, Platform }
 fails { http.WsConnError, std.sys.IoError } {
     let expires = wall_ms() + 120000
     let qr = pipe_to("qrencode", ["-t", "UTF8"], "notiq1 ${config.host} ${config.publisher} ${config.key} $expires")
@@ -61,7 +61,7 @@ fails { http.WsConnError, std.sys.IoError } {
         let message = open_frame(config.key, frame)
         let parts = message.split(" ")
         if parts.len() == 2 && parts[0] == "pair" && parts[1].len() == 43 && wall_ms() < expires {
-            let saved = store_secret("${config.host} ${config.reader} ${config.publisher} ${parts[1]}")
+            let saved = Platform.store_secret("${config.host} ${config.reader} ${config.publisher} ${parts[1]}")
             if saved { ws.send_text("ack", deadline())? }
             return saved
         }

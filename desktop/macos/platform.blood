@@ -1,4 +1,4 @@
-namespace desktop
+namespace macos
 
 @repr(C) @derive(Copy)
 struct Point { x: f64, y: f64 }
@@ -37,10 +37,6 @@ extern service Native {
     fn copy(@ptr mut dest: [u8], data: u64, size: u64) -> u64 = "memcpy"
 }
 
-fn store_secret(value: str) -> bool needs { Native } {
-    Native.save(0, 5, c"notiq", 7, c"desktop", value.len().to_u32(), value, 0) == 0
-}
-
 fn keychain(remove: bool) -> str needs { Native } {
     let len: u32 = 0
     let data: u64 = 0
@@ -52,30 +48,6 @@ fn keychain(remove: bool) -> str needs { Native } {
     let buf: [u8; 1024] = [0; 1024]
     let _ = Native.copy(mut buf, data, len.to_u64())
     std.text.from_utf8_slice(buf[0..len.to_u64()]) ?? ""
-}
-fn load_secret() -> str needs { Native } { keychain(false) }
-fn forget_secret() -> bool needs { Native } { keychain(true) == "ok" }
-fn doctor() -> bool needs { Native, std.sys.Stdio } fails { std.sys.IoError } {
-    let trusted = Native.trusted() != 0
-    report("Accessibility", trusted)?
-    trusted
-}
-
-fn notify(demo: bool) -> bool needs { Native } {
-    let pool = msg(Native.class_named(c"NSAutoreleasePool"), c"new")
-    defer { let _ = msg(pool, c"drain") }
-    let center = msg(Native.class_named(c"NSUserNotificationCenter"), c"defaultUserNotificationCenter")
-    if center == 0 { return false }
-    let note = msg(Native.class_named(c"NSUserNotification"), c"new")
-    defer { let _ = msg(note, c"release") }
-    let title = cf(c"Notiq")
-    let message = if demo { cf(c"Test verification code available") } else { cf(c"Verification code available") }
-    set(note, c"setTitle:", title)
-    set(note, c"setInformativeText:", message)
-    Native.release(title)
-    Native.release(message)
-    set(center, c"deliverNotification:", note)
-    true
 }
 
 fn cf(text: std.ffi.CStr) -> u64 needs { Native } { Native.string(0, text, 0x08000100) }
@@ -107,6 +79,7 @@ fn locked() -> bool needs { Native } {
     flag != 0 && Native.boolean(flag) != 0
 }
 
+@derive(Copy)
 struct Surface { app: u64 = 0, panel: u64 = 0, button: u64 = 0, field: u64 = 0 }
 fn msg(obj: u64, op: std.ffi.CStr) -> u64 needs { Native } { Native.send(obj, Native.selector(op)) }
 fn set(obj: u64, op: std.ffi.CStr, arg: u64) needs { Native } { let _ = Native.one(obj, Native.selector(op), arg) }
@@ -133,11 +106,11 @@ fn dismiss(mut ui: Surface) needs { Native } {
     if ui.field != 0 { Native.release(ui.field); ui.field = 0 }
 }
 
-fn platform(mut ui: Surface, mut session: Session, activate: bool) -> bool needs { Native, std.sys.Clock } {
-    if session.offer.digits.is_empty() { dismiss(mut ui); return false }
+fn platform(mut ui: Surface, mut session: desktop.Session, activate: bool) -> bool needs { Native, std.sys.Clock } {
+    if !desktop.pending(session) { dismiss(mut ui); return false }
     let pool = msg(Native.class_named(c"NSAutoreleasePool"), c"new")
     defer { let _ = msg(pool, c"drain") }
-    if Native.trusted() == 0 || locked() { dismiss(mut ui); clear_offer(mut session); return false }
+    if Native.trusted() == 0 || locked() { dismiss(mut ui); desktop.clear_offer(mut session); return false }
     if ui.app == 0 { setup(mut ui) }
     let mode = cf(c"kCFRunLoopDefaultMode")
     defer Native.release(mode)
@@ -151,7 +124,7 @@ fn platform(mut ui: Surface, mut session: Session, activate: bool) -> bool needs
     let obj = attr(system, c"AXFocusedUIElement")
     if obj == 0 { dismiss(mut ui); return false }
     if text_attr(obj, c"AXRole") != "AXTextField" || text_attr(obj, c"AXSubrole") == "AXSecureTextField" ||
-       !(otp_label(text_attr(obj, c"AXTitle")) || otp_label(text_attr(obj, c"AXDescription")) || otp_label(text_attr(obj, c"AXPlaceholderValue"))) ||
+       !(desktop.otp_label(text_attr(obj, c"AXTitle")) || desktop.otp_label(text_attr(obj, c"AXDescription")) || desktop.otp_label(text_attr(obj, c"AXPlaceholderValue"))) ||
        text_attr(obj, c"AXValue") != "" {
         Native.release(obj)
         dismiss(mut ui)
@@ -160,12 +133,12 @@ fn platform(mut ui: Surface, mut session: Session, activate: bool) -> bool needs
     if ui.field != 0 && Native.equal(obj, ui.field) == 0 { Native.release(obj); dismiss(mut ui); return false }
     if ui.field == 0 {
         ui.field = obj
-        session.offer.target = "$obj"
+        desktop.focus(mut session, "$obj")
     } else {
         Native.release(obj)
         if activate || msg(ui.button, c"state") != 0 {
             let target = "${ui.field}"
-            let .Some(digits) = consume(mut session.offer, wall_ms(), target, true) else { dismiss(mut ui); return false }
+            let .Some(digits) = desktop.take(mut session, target) else { dismiss(mut ui); return false }
             let value = Native.from_bytes(0, digits, digits.len().to_i64(), 0x08000100, 0)
             let key = cf(c"AXValue")
             let ok = Native.set(ui.field, key, value) == 0
@@ -187,4 +160,46 @@ fn platform(mut ui: Surface, mut session: Session, activate: bool) -> bool needs
         }
     }
     false
+}
+
+layer Local: desktop.Platform needs { Native, std.sys.Clock, std.sys.Stdio } {
+    let state: std.cell.Cell<Surface> = std.cell.Cell.new(Surface {})
+
+    fn doctor() -> bool fails { std.sys.IoError } {
+        let trusted = Native.trusted() != 0
+        desktop.report("Accessibility", trusted)?
+        trusted
+    }
+
+    fn notify(demo: bool) -> bool {
+        let pool = msg(Native.class_named(c"NSAutoreleasePool"), c"new")
+        defer { let _ = msg(pool, c"drain") }
+        let center = msg(Native.class_named(c"NSUserNotificationCenter"), c"defaultUserNotificationCenter")
+        if center == 0 { return false }
+        let note = msg(Native.class_named(c"NSUserNotification"), c"new")
+        defer { let _ = msg(note, c"release") }
+        let title = cf(c"Notiq")
+        let message = if demo { cf(c"Test verification code available") } else { cf(c"Verification code available") }
+        set(note, c"setTitle:", title)
+        set(note, c"setInformativeText:", message)
+        Native.release(title)
+        Native.release(message)
+        set(center, c"deliverNotification:", note)
+        true
+    }
+
+    fn load_secret() -> str { keychain(false) }
+
+    fn store_secret(value: str) -> bool {
+        Native.save(0, 5, c"notiq", 7, c"desktop", value.len().to_u32(), value, 0) == 0
+    }
+
+    fn forget_secret() -> bool { keychain(true) == "ok" }
+
+    fn poll(mut session: desktop.Session, activate: bool) -> bool {
+        let ui = state.get()
+        let result = platform(mut ui, mut session, activate)
+        state.set(ui)
+        result
+    }
 }

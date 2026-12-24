@@ -1,4 +1,4 @@
-namespace desktop
+namespace linux
 
 extern service Native {
     fn init(argc: u64, argv: u64) -> i32 = "gtk_init_check"
@@ -31,6 +31,7 @@ extern service Native {
     fn name(obj: u64, err: u64) -> Option<std.ffi.CStr> = "atspi_accessible_get_name"
     fn description(obj: u64, err: u64) -> Option<std.ffi.CStr> = "atspi_accessible_get_description"
     fn size(obj: u64, err: u64) -> i32 = "atspi_text_get_character_count"
+    fn copy_rect(mut dest: Rect, src: std.ffi.Ptr<Rect>, size: u64) -> u64 = "memcpy"
     fn extents(obj: u64, coord: i32, err: u64) -> std.ffi.Ptr<Rect> = "atspi_component_get_extents"
     fn insert(obj: u64, at: i32, @ptr text: [u8], len: i32, err: u64) -> i32 = "atspi_editable_text_insert_text"
     fn unref(obj: u64) = "g_object_unref"
@@ -38,27 +39,9 @@ extern service Native {
     fn free_str(obj: std.ffi.CStr) = "g_free"
 }
 
-fn store_secret(value: str) -> bool needs { std.sys.Process } {
-    pipe_to("secret-tool", ["store", "--label=Notiq desktop", "service", "notiq", "username", "desktop"], value) == "ok"
-}
-
-fn load_secret() -> str needs { std.sys.Process } {
-    let cmd = std.sys.command("secret-tool")
-    cmd.args = ["lookup", "service", "notiq", "username", "desktop"]
-    let result = try { std.sys.Process.run_status(cmd)? } catch { std.sys.IoError { .. } => return "" }
-    result.stdout.trim()
-}
-
-fn forget_secret() -> bool needs { std.sys.Process } {
-    run_tool("secret-tool", ["clear", "service", "notiq", "username", "desktop"])
-}
-fn notify(demo: bool) -> bool needs { std.sys.Process } {
-    let message = if demo { "Test verification code available" } else { "Verification code available" }
-    run_tool("notify-send", ["--app-name=Notiq", "Notiq", message])
-}
-
 @repr(C) @derive(Copy)
 struct Rect { x: i32, y: i32, width: i32, height: i32 }
+@derive(Copy)
 struct Surface {
     window: u64 = 0
     button: u64 = 0
@@ -84,7 +67,7 @@ fn active_window() -> Option<Window> needs { std.sys.Process } {
 }
 
 fn locked() -> bool needs { std.sys.Process } {
-    if run_tool("pgrep", ["-x", "hyprlock"]) { return true }
+    if desktop.run_tool("pgrep", ["-x", "hyprlock"]) { return true }
     let cmd = std.sys.command("loginctl")
     cmd.args = ["show-session", "auto", "-p", "LockedHint", "--value"]
     cmd.timeout_ns = 500000000
@@ -95,7 +78,7 @@ fn locked() -> bool needs { std.sys.Process } {
 fn label(value: Option<std.ffi.CStr>) -> bool needs { Native } {
     let .Some(s) = value else { return false }
     defer Native.free_str(s)
-    otp_label(s.to_str() ?? "")
+    desktop.otp_label(s.to_str() ?? "")
 }
 
 fn valid(obj: u64) -> bool needs { Native } {
@@ -134,11 +117,12 @@ fn dismiss(mut ui: Surface) needs { Native } {
     if ui.field != 0 { Native.unref(ui.field); ui.field = 0 }
 }
 
-fn position(ui: Surface, active: Window) needs { std.Unsafe, Native } {
+fn position(ui: Surface, active: Window) needs { Native } {
     let ptr = Native.extents(ui.field, 1, 0)
     if ptr.is_null() { Native.hide(ui.window); return }
     defer Native.free(ptr.raw())
-    let rect = ptr.read()
+    let rect = Rect { x: 0, y: 0, width: 0, height: 0 }
+    let _ = Native.copy_rect(mut rect, ptr, std.mem.size_of<Rect>())
     let x = active.x + rect.x
     let y = active.y + rect.y
     let screen = Native.screen(Native.display(), x, y)
@@ -154,13 +138,13 @@ fn position(ui: Surface, active: Window) needs { std.Unsafe, Native } {
     Native.show(ui.window)
 }
 
-fn platform(mut ui: Surface, mut session: Session, activate: bool) -> bool needs { std.Unsafe, Native, std.sys.Process, std.sys.Clock } {
+fn platform(mut ui: Surface, mut session: desktop.Session, activate: bool) -> bool needs { Native, std.sys.Process, std.sys.Clock } {
     if ui.window != 0 {
         for i in 0..32 { if Native.pump(0, 0) == 0 { break } }
     }
-    if session.offer.digits.is_empty() { dismiss(mut ui); return false }
+    if !desktop.pending(session) { dismiss(mut ui); return false }
     if ui.window == 0 {
-        if Native.init(0, 0) == 0 || Native.start() > 1 { clear_offer(mut session); return false }
+        if Native.init(0, 0) == 0 || Native.start() > 1 { desktop.clear_offer(mut session); return false }
         ui.window = Native.window(0)
         ui.button = Native.button(c"Fill code")
         Native.layer(ui.window)
@@ -171,17 +155,17 @@ fn platform(mut ui: Surface, mut session: Session, activate: bool) -> bool needs
         Native.add(ui.window, ui.button)
     }
     let clicked = activate || Native.active(ui.button) != 0
-    let now = wall_ms()
+    if clicked && ui.field == 0 { return false }
+    let now = desktop.wall_ms()
     if !clicked && now < ui.scan_after { return false }
     ui.scan_after = now + 300
-    if locked() { dismiss(mut ui); clear_offer(mut session); return false }
+    if locked() { dismiss(mut ui); desktop.clear_offer(mut session); return false }
     let .Some(active) = active_window() else { dismiss(mut ui); return false }
     if ui.field != 0 { Native.invalidate(ui.field) }
     if ui.field != 0 && (!valid(ui.field) || Native.pid(ui.field, 0) != active.pid) { dismiss(mut ui); return false }
     if clicked {
-        if ui.field == 0 { return false }
         let target = "${ui.field}"
-        let .Some(digits) = consume(mut session.offer, wall_ms(), target, true) else { dismiss(mut ui); return false }
+        let .Some(digits) = desktop.take(mut session, target) else { dismiss(mut ui); return false }
         let text = std.bytes.Bytes.new()
         text.push_str(digits)
         text.push_byte(0)
@@ -195,25 +179,22 @@ fn platform(mut ui: Surface, mut session: Session, activate: bool) -> bool needs
         let budget: i32 = 256
         ui.field = find_field(root, active.pid, 0, mut budget)
         Native.unref(root)
-        if ui.field != 0 { session.offer.target = "${ui.field}" }
+        if ui.field != 0 { desktop.focus(mut session, "${ui.field}") }
     }
     if ui.field != 0 { position(ui, active) }
     false
 }
 
 test "private GTK field" {
-    provide { std.Unsafe, std.sys.Host, Native } {
+    provide { std.sys.Host, Native, Local } {
         if std.sys.Env.var("NOTIQ_PRIVATE_TEST") is .Some(pid) {
-            let ui = Surface {}
-            let session = Session {}
-            session.offer = synthetic()
-            session.offer.received_ms = wall_ms()
+            let session = desktop.demo_session()
             let inserted = false
             for i in 0..40 {
-                let .Some(window) = active_window() else { continue }
+                let .Some(window) = active_window() else { std.sys.Clock.sleep(std.time.Duration { ns: 100000000 }); continue }
                 if "${window.pid}" != pid { std.sys.Clock.sleep(std.time.Duration { ns: 100000000 }); continue }
-                let approve = ui.field != 0
-                if platform(mut ui, mut session, approve) { inserted = true; break }
+                let approve = i % 2 == 1
+                if desktop.Platform.poll(mut session, approve) { inserted = true; break }
                 std.sys.Clock.sleep(std.time.Duration { ns: 100000000 })
             }
             assert inserted
@@ -221,18 +202,49 @@ test "private GTK field" {
     }
 }
 
-fn doctor() -> bool needs { std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
-    let compositor = run_tool("hyprctl", ["version"])
-    let notify = run_tool("notify-send", ["--version"]) &&
-        run_tool("busctl", ["--user", "call", "org.freedesktop.Notifications",
-            "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "GetServerInformation"])
-    let access = run_tool("busctl", ["--user", "call", "org.a11y.Bus",
-        "/org/a11y/bus", "org.a11y.Bus", "GetAddress"])
-    report("Hyprland", compositor)?
-    report("Notifications", notify)?
-    report("AT-SPI bus", access)?
-    if compositor && !access {
-        std.sys.Stdio.write_out("Check org.a11y.Bus activation. On NixOS see services.gnome.at-spi2-core.enable.\n")?
+layer Local: desktop.Platform needs { Native, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    let state: std.cell.Cell<Surface> = std.cell.Cell.new(Surface {})
+
+    fn doctor() -> bool fails { std.sys.IoError } {
+        let compositor = desktop.run_tool("hyprctl", ["version"])
+        let notify = desktop.run_tool("notify-send", ["--version"]) &&
+            desktop.run_tool("busctl", ["--user", "call", "org.freedesktop.Notifications",
+                "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "GetServerInformation"])
+        let access = desktop.run_tool("busctl", ["--user", "call", "org.a11y.Bus",
+            "/org/a11y/bus", "org.a11y.Bus", "GetAddress"])
+        desktop.report("Hyprland", compositor)?
+        desktop.report("Notifications", notify)?
+        desktop.report("AT-SPI bus", access)?
+        if compositor && !access {
+            std.sys.Stdio.write_out("Check org.a11y.Bus activation. On NixOS see services.gnome.at-spi2-core.enable.\n")?
+        }
+        compositor && notify && access
     }
-    compositor && notify && access
+
+    fn notify(demo: bool) -> bool {
+        let message = if demo { "Test verification code available" } else { "Verification code available" }
+        desktop.run_tool("notify-send", ["--app-name=Notiq", "Notiq", message])
+    }
+
+    fn load_secret() -> str {
+        let cmd = std.sys.command("secret-tool")
+        cmd.args = ["lookup", "service", "notiq", "username", "desktop"]
+        let result = try { std.sys.Process.run_status(cmd)? } catch { std.sys.IoError { .. } => return "" }
+        result.stdout.trim()
+    }
+
+    fn store_secret(value: str) -> bool {
+        desktop.pipe_to("secret-tool", ["store", "--label=Notiq desktop", "service", "notiq", "username", "desktop"], value) == "ok"
+    }
+
+    fn forget_secret() -> bool {
+        desktop.run_tool("secret-tool", ["clear", "service", "notiq", "username", "desktop"])
+    }
+
+    fn poll(mut session: desktop.Session, activate: bool) -> bool {
+        let ui = state.get()
+        let result = platform(mut ui, mut session, activate)
+        state.set(ui)
+        result
+    }
 }
