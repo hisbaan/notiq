@@ -28,7 +28,7 @@
       androidSdk = androidComposition.androidsdk;
       sdkRoot = "${androidSdk}/libexec/android-sdk";
     in {
-      # Blood 0.0.22 comes from the host. Keep Android SDK evaluation separate.
+      # Use the host Blood installation and keep Android SDK evaluation separate.
       devShells.${system} = {
         desktop = pkgs.mkShell {
           LIBRARY_PATH = pkgs.lib.makeLibraryPath (with pkgs; [ openssl gtk3 gtk-layer-shell at-spi2-core glib ]);

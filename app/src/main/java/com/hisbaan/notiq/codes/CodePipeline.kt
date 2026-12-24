@@ -11,14 +11,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-/** From a read notification to the actions: source policy, redaction alarm, filter, copy, notify. */
+/** Apply source, redaction and freshness checks before dispatching code actions. */
 class CodePipeline(private val app: NotiqApp) {
     /** Touched only on the main thread (app.scope). */
     private val filter = CodeFilter()
 
     private val _recent = MutableStateFlow<List<Code>>(emptyList())
 
-    /** Codes acted on in the last [RECENT_MS], newest first. In memory only. */
+    /** In-memory history, newest first. Pruned on insertion and when the home screen opens. */
     val recent: StateFlow<List<Code>> = _recent
 
     fun onNotification(notification: ReadNotification) {

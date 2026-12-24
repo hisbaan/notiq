@@ -10,9 +10,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * Notiq's notification listener. The class name is permanent: the user's notification-access
- * grant is tied to it, and so is the system's "trusted listener" check (PLAN.md §1), which runs
- * when this binds.
+ * Keep the component name stable. Android ties notification access to this component
+ * and checks whether it can receive sensitive content when the listener binds.
  */
 class NotiqListener : NotificationListenerService() {
     private val app get() = application as NotiqApp

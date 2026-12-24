@@ -7,7 +7,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
-    <!-- Phase 0 experiment: a companion-device association also makes the listener trusted. -->
+    <!-- Diagnostics can request a companion association to test listener trust. -->
     <uses-feature
         android:name="android.software.companion_device_setup"
         android:required="false" />

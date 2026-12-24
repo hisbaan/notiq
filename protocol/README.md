@@ -1,9 +1,35 @@
-# Single-mailbox v1
+# Single-mailbox protocol v1
 
-The terminal QR contains five space-delimited fields, `notiq1 HOST PUBLISHER BOOTSTRAP EXPIRES_MS`. The publisher credential is 32 random bytes in lowercase hex. The independent, single-use bootstrap key is 32 random bytes in unpadded base64url. Protect the QR as a secret. Pairing assumes the phone scans the intended terminal privately. Anyone recording it can impersonate a phone during pairing or decrypt a recorded pairing exchange. This is an experimental protocol without independent review or forward secrecy.
+## Pairing
 
-The desktop connects to wss://HOST/v1/receive with a separate reader bearer token. Its first text frame registers the publisher token. Changing it clears the queue. The relay replies `ready`. Android sends HTTPS POST /v1/code with the publisher bearer credential and a fixed-length ASCII body. A 204 means queued. A 429 means busy. The desktop receives bodies as text frames and sends `ack` after processing or discarding each. Disconnect before ACK permits redelivery. Receipt does not imply fill. Desktop unpair rotates the publisher token when online. Phone unpair stops future sends locally.
+The terminal QR contains five space-delimited fields.
 
-Bodies are unpadded base64url of 12 random nonce bytes followed by AES-256-GCM ciphertext and the 16-byte tag, no associated data. Android uses a fresh provider-generated nonce per event and retries the same body. The bootstrap frame encrypts `pair KEY` with BOOTSTRAP. KEY is generated on Android with the same encoding and length as BOOTSTRAP. Only KEY encrypts subsequent `receive UNIX_MS DIGITS` events. UNIX_MS is the original 13-digit timestamp. DIGITS is 4–10 ASCII digits. Clock synchronization matters. The relay sees sizes, credentials, IPs and timing. It can drop or delay events.
+```text
+notiq1 HOST PUBLISHER BOOTSTRAP EXPIRES_MS
+```
 
-The desktop records SHA-256 digests of ciphertext for replay suppression. Expired entries are pruned on subsequent delivery. No plaintext messages or event payloads are written to the replay file. The shared test vector uses key bytes 0 through 31, nonce bytes 0 through 11 and plaintext `receive 1700000000000 012345`. These fixed values are for tests only.
+`HOST` is the relay hostname with an optional port. `PUBLISHER` is a 32-byte credential encoded as lowercase hex. `BOOTSTRAP` is an independent 32-byte key encoded as unpadded base64url. The QR expires two minutes after generation. Both devices check the expiry in Unix milliseconds.
+
+Scan the intended terminal privately and verify the relay hostname. Anyone recording the QR can impersonate a phone during pairing or recover the event key from a recorded pairing exchange. The protocol lacks forward secrecy. Treat it as experimental.
+
+## Delivery
+
+1. The desktop connects to `wss://HOST/v1/receive` with the reader bearer token. Its first text frame registers the publisher token. Changing the token clears the queue. The relay replies `ready` and allows one active reader.
+2. Android sends `POST https://HOST/v1/code` with the publisher bearer token and a Content-Length header. The relay accepts up to 512 base64url characters per body. It rejects chunked requests.
+3. The [mailbox](../relay/main.blood) holds up to eight entries for two minutes each. Identical queued bodies count as one entry. HTTP 204 means accepted, including duplicates. HTTP 429 indicates a full queue or a new post within the rate limit interval of 500 milliseconds.
+4. The desktop receives one body per WebSocket text frame and replies `ack` after processing or discarding it. Disconnecting before acknowledgement permits redelivery. An acknowledgement says nothing about whether the user filled a field.
+
+Desktop unpair removes the local secret and attempts to register a fresh publisher token. Android unpair deletes the local pairing record and stops new sends.
+
+## Encrypted bodies
+
+Encode the concatenation of a 12-byte nonce, AES-256-GCM ciphertext and a 16-byte tag as unpadded base64url. There is no associated data. Android generates a fresh nonce for each event and retries the same encoded body. The relay sees credentials, sizes, IP addresses and timing. It can drop or delay events.
+
+| Plaintext | Encryption key | Meaning |
+| --- | --- | --- |
+| `pair KEY` | `BOOTSTRAP` | Android generates a 32-byte event key and encodes it as unpadded base64url. |
+| `receive UNIX_MS DIGITS` | `KEY` | Original message timestamp in Unix milliseconds and 4–10 ASCII digits, preserving leading zeros. |
+
+The desktop rejects future timestamps and codes at least two minutes old. It stores SHA-256 digests of encoded event bodies with expiry times for replay suppression. Subsequent deliveries prune expired records. The replay file contains neither plaintext nor event bodies.
+
+The [shared test vector](vector.txt) uses key bytes 0 through 31, nonce bytes 0 through 11 and plaintext `receive 1700000000000 012345`. These fixed values are for tests only.

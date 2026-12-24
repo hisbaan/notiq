@@ -1,7 +1,15 @@
 # Single-user relay
 
-Build with Blood 0.0.22 using `blood build -o mailbox` in this directory. Run `./mailbox` with `NOTIQ_READER` set to a private 32-byte token encoded as 64 lowercase hex digits. Supply the same token to the desktop during pairing.
+Run one relay behind a TLS proxy reachable by both the phone and desktop. Both clients initiate outbound connections. Neither needs an inbound port.
 
-The existing infrastructure handles TLS and routing. The native relay defaults to `127.0.0.1:8711`. The Docker image sets `NOTIQ_BIND_ALL=1` to listen on all container interfaces. Keep port 8711 on a private network accessible to your proxy. Pass `NOTIQ_READER` at runtime. Set `NOTIQ_PORT` to override the default port. A value of 0 requests an OS-assigned port and prints it to stdout for the integration test. Forward `POST /v1/code` and WebSocket upgrades on `/v1/receive` with the Authorization header intact.
+Use the [published container](../README.md) or build it with `make docker`. For a native build, run `make build/relay` from the repository root and start `relay/mailbox`.
 
-Run a single instance. The mailbox holds up to eight ciphertexts for at most two minutes. A restart drops pending messages and publisher authorization until the desktop reconnects.
+| Environment variable | Purpose |
+| --- | --- |
+| `NOTIQ_READER` | Required private token of 32 random bytes encoded as 64 lowercase hex digits. Enter the same token during desktop pairing. |
+| `NOTIQ_PORT` | Defaults to 8711. Set to 0 for an OS-assigned port printed to stdout during tests. |
+| `NOTIQ_BIND_ALL` | The native process binds to loopback by default. The image sets this to 1 to listen on all container IPv4 interfaces. |
+
+Pass credentials at runtime. Keep the plaintext listener on a private network accessible to the proxy. Forward `POST /v1/code` with a Content-Length header and WebSocket upgrades on `/v1/receive`. Preserve the Authorization header on both routes.
+
+The mailbox and publisher registration live in memory. A restart discards queued messages and rejects new posts until the desktop reconnects and registers its publisher token. Multiple replicas would have separate mailboxes. See the [protocol](../protocol/README.md) for delivery limits and acknowledgements.
