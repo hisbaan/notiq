@@ -11,19 +11,18 @@ fn command(path: str, name: str) -> str needs { std.sys.Unix, std.sys.Net } {
 
 struct Agent {
     session: Session = Session {}
-    ui: Surface = Surface {}
     stop: bool = false
     previous: u64 = 0
 }
 
 fn tick(mut agent: Agent, listener: std.os.Fd, online: bool)
-needs { std.Unsafe, std.sys.Net, std.sys.Clock, std.sys.Process, Native } {
+needs { std.sys.Net, std.sys.Clock, Platform } {
     let now = wall_ms()
     if now < agent.previous || now - agent.previous > 3000 { clear_offer(mut agent.session) }
     agent.previous = now
     let status = handle(mut agent.session, "status", now)
     let fd = try { std.sys.Net.accept_nonblocking(listener)? } catch {
-        std.sys.IoError { .. } => { let _ = platform(mut agent.ui, mut agent.session, false); return }
+        std.sys.IoError { .. } => { let _ = Platform.poll(mut agent.session, false); return }
     }
     defer { std.sys.Net.close(move fd) ?? () }
     let data = std.bytes.Bytes.new()
@@ -35,7 +34,7 @@ needs { std.Unsafe, std.sys.Net, std.sys.Clock, std.sys.Process, Native } {
     let result = if name == "status" {
         if online { "online $status" } else { "offline $status" }
     } else if name == "fill" {
-        if platform(mut agent.ui, mut agent.session, true) { "filled" } else { "No active offer" }
+        if Platform.poll(mut agent.session, true) { "filled" } else { "No active offer" }
     } else if name == "pause" || name == "resume" || name == "unpair" {
         agent.stop = name == "unpair"
         handle(mut agent.session, if agent.stop { "pause" } else { name.clone() }, now)
@@ -62,7 +61,7 @@ fn fresh(dir: str, frame: str) -> bool needs { std.sys.Fs, std.sys.Clock } fails
 }
 
 fn online(mut agent: Agent, listener: std.os.Fd, dir: str, config: Config)
-needs { std.Unsafe, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.sys.Fs, std.sys.Process, Native, Crypto }
+needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.sys.Fs, Platform, Crypto }
 fails { http.WsConnError, std.sys.IoError } {
     let ws = connect(config)?
     defer http.WsConn.abort(move ws)
@@ -71,7 +70,7 @@ fails { http.WsConnError, std.sys.IoError } {
 }
 
 fn pump(mut agent: Agent, listener: std.os.Fd, dir: str, config: Config, mut ws: http.WsConn)
-needs { std.Unsafe, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Process, Native, Crypto }
+needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, Platform, Crypto }
 fails { http.WsConnError, std.sys.IoError } {
     while !agent.stop {
         tick(mut agent, listener, true)
@@ -84,14 +83,14 @@ fails { http.WsConnError, std.sys.IoError } {
         let message = open_frame(config.key, frame)
         if message.starts_with("receive ") && fresh(dir, frame)? {
             let result = handle(mut agent.session, message, wall_ms())
-            if result == "notify" { let _ = notify(false) }
+            if result == "notify" { let _ = Platform.notify(false) }
         }
         ws.send_text("ack", deadline())?
     }
 }
 
 fn run(cmd: str) -> bool
-needs { std.Unsafe, std.sys.Unix, std.sys.Env, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.sys.Fs, std.sys.Process, Native, Crypto, Terminal }
+needs { std.sys.Unix, std.sys.Env, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.sys.Fs, std.sys.Process, Platform, Crypto, Terminal }
 fails { std.sys.IoError } {
     let .Some(home) = std.sys.Env.var("HOME") else { return false }
     let dir = "$home/.local/state/notiq"
@@ -110,7 +109,7 @@ fails { std.sys.IoError } {
     defer { std.sys.Fs.close(move lock) ?? () }
     // A running daemon acknowledges unpair just before closing its WebSocket and releasing this lock.
     std.sys.Fs.lock(lock, if cmd == "unpair" { .Exclusive } else { .ExclusiveNonBlocking })?
-    let record = load_secret()
+    let record = Platform.load_secret()
     if cmd == "pair" {
         if !record.is_empty() { std.sys.Stdio.eprintln("Unpair the existing phone first."); return false }
         let .Some(config) = prompt()? else { return false }
@@ -126,7 +125,7 @@ fails { std.sys.IoError } {
     if fields.len() != 4 { std.sys.Stdio.eprintln("No pairing available. Check the key store or run notiq pair."); return false }
     let config = Config { host: fields[0].clone(), reader: fields[1].clone(), publisher: fields[2].clone(), key: fields[3].clone() }
     if cmd == "unpair" {
-        if !forget_secret() { return false }
+        if !Platform.forget_secret() { return false }
         let ws = try { connect(config)? } catch { _ => { std.sys.Stdio.eprintln("Removed locally. Rotate relay credentials."); return true } }
         defer http.WsConn.abort(move ws)
         let rotated = std.enc.hex_32(std.crypto.sha256(std.sys.Random.bytes(32) ?? return false))

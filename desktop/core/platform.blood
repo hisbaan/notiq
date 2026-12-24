@@ -1,0 +1,37 @@
+namespace desktop
+
+/// Each application owns its native handles in the layer providing this service.
+pub service Platform {
+    fn doctor() -> bool fails { std.sys.IoError }
+    fn notify(demo: bool) -> bool
+    fn load_secret() -> str
+    fn store_secret(value: str) -> bool
+    fn forget_secret() -> bool
+    fn poll(mut session: Session, activate: bool) -> bool
+}
+
+pub fn pending(session: Session) -> bool { !session.offer.digits.is_empty() }
+
+pub fn focus(mut session: Session, target: str) {
+    session.offer.target = target.clone()
+}
+
+pub fn take(mut session: Session, target: str) -> Option<str> needs { std.sys.Clock } {
+    consume(mut session.offer, wall_ms(), target, true)
+}
+
+test "the platform can only redeem a pending offer for the selected target" {
+    provide { std.sys.Clock.Fixed } {
+        let session = demo_session()
+        assert pending(session)
+        focus(mut session, "first")
+        focus(mut session, "second")
+        assert take(mut session, "first") is .None
+        assert !pending(session)
+
+        let next = demo_session()
+        focus(mut next, "second")
+        assert take(mut next, "second") == Option.Some("012345")
+        assert take(mut next, "second") is .None
+    }
+}

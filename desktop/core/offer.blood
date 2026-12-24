@@ -45,7 +45,7 @@ test "never overwrite a populated field" {
     assert consume(mut offer, 0, "demo", false) is .None
 }
 
-fn otp_label(label: str) -> bool {
+pub fn otp_label(label: str) -> bool {
     let bytes = std.bytes.Bytes.new()
     for i in 0..label.len() { bytes.push_byte(std.text.ascii_lower(label.byte(i))) }
     let lower = bytes.to_str() ?? ""

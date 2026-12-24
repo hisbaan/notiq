@@ -10,6 +10,6 @@ exec dbus-run-session -- sh -ec '
     sleep .4
     ./protocol/fixture/field &
     field=$!
-    (cd desktop && BLOOD_NO_VERDICT_CACHE=1 NOTIQ_PRIVATE_TEST="$field" blood test -k "private GTK field")
+    (cd desktop && BLOOD_NO_VERDICT_CACHE=1 NOTIQ_PRIVATE_TEST="$field" blood test linux -k "private GTK field")
     wait "$field"
 '

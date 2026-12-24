@@ -1,12 +1,12 @@
 namespace desktop
 
-struct Session {
+pub struct Session {
     offer: Offer = Offer { digits: "", target: "", received_ms: 0 }
     paused: bool = false
     blocked_until: u64 = 0
 }
 
-fn clear_offer(mut session: Session) {
+pub fn clear_offer(mut session: Session) {
     session.offer.digits = ""
     session.offer.target = ""
 }
@@ -60,4 +60,10 @@ test "daemon validates time, target, ambiguity and pause" {
     assert handle(mut session, "fill a", 120007) == "idle"
     assert handle(mut session, "pause", 120008) == "ok"
     assert handle(mut session, "receive 120009 5678", 120009) == "paused"
+}
+
+pub fn demo_session() -> Session needs { std.sys.Clock } {
+    let offer = synthetic()
+    offer.received_ms = wall_ms()
+    Session { offer }
 }
