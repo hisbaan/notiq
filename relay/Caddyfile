@@ -3,7 +3,7 @@
 		reverse_proxy 127.0.0.1:8711
 	}
 	handle /v1/receive {
-		reverse_proxy 127.0.0.1:8712
+		reverse_proxy 127.0.0.1:8711
 	}
 	respond 404
 }

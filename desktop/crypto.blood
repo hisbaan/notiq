@@ -1,0 +1,48 @@
+namespace desktop
+
+extern service Crypto {
+    fn new_ctx() -> u64 = "EVP_CIPHER_CTX_new"
+    fn free(ctx: u64) = "EVP_CIPHER_CTX_free"
+    fn aes() -> u64 = "EVP_aes_256_gcm"
+    fn init(ctx: u64, cipher: u64, engine: u64, @ptr key: [u8], @ptr iv: [u8]) -> i32 = "EVP_DecryptInit_ex"
+    fn update(ctx: u64, @ptr mut out: [u8], mut count: i32, @ptr data: [u8], size: i32) -> i32 = "EVP_DecryptUpdate"
+    fn tag(ctx: u64, ctrl: i32, size: i32, @ptr bytes: [u8]) -> i32 = "EVP_CIPHER_CTX_ctrl"
+    fn finish(ctx: u64, @ptr mut out: [u8], mut count: i32) -> i32 = "EVP_DecryptFinal_ex"
+}
+
+fn encode(data: [u8]) -> str {
+    let buf: [u8; 128] = [0; 128]
+    if data.len() > 64 { return "" }
+    let n = std.enc.base64_encode_into(data, .UrlNoPad, mut buf)
+    std.text.from_utf8_slice(buf[0..n]) ?? ""
+}
+
+fn open_frame(key: str, frame: str) -> str needs { Crypto } {
+    let secret: [u8; 32] = [0; 32]
+    let raw: [u8; 512] = [0; 512]
+    if key.len() != 43 || frame.len() > 512 { return "" }
+    if (std.enc.base64_decode_into(key, .UrlNoPad, mut secret) ?? 0) != 32 { return "" }
+    let n = std.enc.base64_decode_into(frame, .UrlNoPad, mut raw) ?? 0
+    if n <= 28 { return "" }
+    let ctx = Crypto.new_ctx()
+    if ctx == 0 { return "" }
+    defer Crypto.free(ctx)
+    let out: [u8; 528] = [0; 528]
+    let len: i32 = 0
+    let tail: [u8; 16] = [0; 16]
+    let extra: i32 = 0
+    if Crypto.init(ctx, Crypto.aes(), 0, secret, raw[0..12]) != 1 ||
+       Crypto.update(ctx, mut out, mut len, raw[12..n-16], (n-28).to_i32()) != 1 ||
+       Crypto.tag(ctx, 0x11, 16, raw[n-16..n]) != 1 ||
+       Crypto.finish(ctx, mut tail, mut extra) != 1 || extra != 0 { return "" }
+    std.text.from_utf8_slice(out[0..len.to_u64()]) ?? ""
+}
+
+test "Android AES-GCM wire format" {
+    provide { Crypto } {
+        let key = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        let frame = "AAECAwQFBgcICQoLNWe1fqyTpzu8dqe7gdlIXbPmtwTAW29NClTRsL0blGpUxezLsX8P5hDuLGM"
+        assert open_frame(key, frame) == "receive 1700000000000 012345"
+        assert open_frame(key, frame.replace("NWe1", "NWe2")) == ""
+    }
+}

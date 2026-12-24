@@ -1,8 +1,0 @@
-cryptography>=44
-websockets>=15,<18
-keyring>=25
-SecretStorage>=3.3; sys_platform == "linux"
-PyGObject>=3.48; sys_platform == "linux"
-pyobjc-framework-ApplicationServices; sys_platform == "darwin"
-pyobjc-framework-Quartz; sys_platform == "darwin"
-pyobjc-framework-Cocoa; sys_platform == "darwin"

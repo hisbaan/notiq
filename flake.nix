@@ -31,18 +31,15 @@
       # Blood 0.0.22 comes from the host. Keep Android SDK evaluation separate.
       devShells.${system} = {
         desktop = pkgs.mkShell {
+          LIBRARY_PATH = pkgs.lib.makeLibraryPath (with pkgs; [ openssl gtk3 gtk-layer-shell at-spi2-core glib ]);
+          LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath (with pkgs; [ openssl gtk3 gtk-layer-shell at-spi2-core glib ]);
           NOTIQ_ATSPI = "${pkgs.at-spi2-core}";
           packages = with pkgs; [
-            qrencode libnotify procps
-            (python3.withPackages (p: with p; [
-              cryptography websockets keyring secretstorage pygobject3
-            ]))
+            qrencode libnotify procps libsecret caddy openssl
           ];
-          GI_TYPELIB_PATH = pkgs.lib.makeSearchPathOutput "out" "lib/girepository-1.0"
-            (with pkgs; [ glib gobject-introspection gtk3 gtk-layer-shell at-spi2-core pango cairo gdk-pixbuf harfbuzz ]);
         };
         relay = pkgs.mkShell {
-          packages = [ pkgs.caddy (pkgs.python3.withPackages (p: [ p.websockets ])) ];
+          packages = [ pkgs.caddy ];
         };
 
         default = pkgs.mkShell {

@@ -2,11 +2,12 @@
 # Build a local login agent. Run from the repository root on macOS.
 set -eu
 test "$(uname)" = Darwin
-test -x .venv/bin/python3
-(cd desktop && blood build -o notiq)
+sh desktop/macos/prepare.sh
+export LIBRARY_PATH="$(brew --prefix openssl@3)/lib:${LIBRARY_PATH:-}"
+(cd build/macos && blood build -o notiq)
 contents="$PWD/build/Notiq.app/Contents"
 mkdir -p "$contents/MacOS"
-cp desktop/notiq desktop/bridge.py desktop/native.py "$contents/MacOS/"
+cp build/macos/notiq "$contents/MacOS/"
 cat > "$contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
@@ -19,13 +20,5 @@ cat > "$contents/Info.plist" <<'PLIST'
 </dict></plist>
 PLIST
 codesign --force --sign - "$PWD/build/Notiq.app"
-.venv/bin/python3 - <<'PY'
-import plistlib
-from pathlib import Path
-template = Path("desktop/com.hisbaan.notiq.plist").read_bytes()
-config = plistlib.loads(template)
-config["ProgramArguments"][0] = str(Path("build/Notiq.app/Contents/MacOS/notiq").resolve())
-env = config["EnvironmentVariables"]
-env["PATH"] = env["PATH"].replace("REPO", str(Path.cwd()))
-Path("build/com.hisbaan.notiq.plist").write_bytes(plistlib.dumps(config))
-PY
+cp desktop/com.hisbaan.notiq.plist build/com.hisbaan.notiq.plist
+plutil -replace ProgramArguments.0 -string "$contents/MacOS/notiq" build/com.hisbaan.notiq.plist

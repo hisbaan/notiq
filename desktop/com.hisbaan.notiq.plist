@@ -6,7 +6,7 @@
         <string>REPO/build/Notiq.app/Contents/MacOS/notiq</string><string>daemon</string>
     </array>
     <key>EnvironmentVariables</key><dict>
-        <key>PATH</key><string>REPO/.venv/bin:/opt/homebrew/bin:/usr/bin:/bin</string>
+        <key>PATH</key><string>/opt/homebrew/bin:/usr/bin:/bin</string>
     </dict>
     <key>RunAtLoad</key><true/>
     <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
