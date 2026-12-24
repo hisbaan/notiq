@@ -1,0 +1,59 @@
+namespace desktop
+
+test "loopback delivery" {
+    provide { std.sys.Host, http.DnsLookup, Crypto } {
+        let dir = std.r#test.TempDir.with_prefix("notiq")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let binary = "${dir.path()}/mailbox"
+        let build = std.sys.command("blood")
+        build.cwd = "../relay"
+        build.args = ["build", "-o", binary.clone()]
+        let _ = std.sys.Process.run(build)?
+
+        let token = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        let publisher = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        let cmd = std.sys.command(binary)
+        cmd.env = .Some(["NOTIQ_READER=$token", "NOTIQ_PORT=0"])
+        let relay = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+            stdin: .Null, stdout: .Capture, stderr: .Inherit, own_group: true, reset_sigpipe: true
+        })?
+        defer std.sys.IoChild.abort(move relay)
+        let ready = std.bytes.Bytes.new()
+        let _ = relay.read_stdout_within(mut ready, 5000000000)?
+        let port = std.num.parse_u16(ready.to_str()?.trim())?
+
+        let ws = http.WsConn.connect("ws://127.0.0.1:$port/v1/receive", [("Authorization", "Bearer $token")], .None,
+            http.WsDialConfig { allow_insecure: true, allow_private_ips: true })?
+        defer http.WsConn.abort(move ws)
+        assert register(mut ws, publisher)?
+        let frame = std.sys.Fs.read_text("../protocol/vector.txt")?.trim()
+        let timeout = try { let _ = ws.next_event(std.sys.Clock.now() + 75000000)?; false } catch {
+            http.WsConnError.Transport(.Timeout {}) => true
+            _ => false
+        }
+        assert timeout
+        assert post_test(port, "wrong", frame)?.starts_with("HTTP/1.1 403 ")
+        assert post_test(port, publisher, frame)?.starts_with("HTTP/1.1 204 ")
+        assert post_test(port, publisher, frame)?.starts_with("HTTP/1.1 204 ")
+        assert post_test(port, publisher, "different")?.starts_with("HTTP/1.1 429 ")
+        let received = receive(mut ws, deadline())?
+        assert received == frame
+        assert open_frame("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8", received) == "receive 1700000000000 012345"
+        ws.send_text("ack", deadline())?
+    }
+}
+
+test "terminal pairing QR" {
+    provide { std.sys.Host } {
+        assert pipe_to("qrencode", ["-t", "UTF8"], "notiq1 test").contains("\n")
+    }
+}
+
+priv fn post_test(port: u16, token: str, payload: str) -> str needs { std.sys.Net } fails { std.sys.IoError } {
+    let fd = std.sys.Net.connect(.V4 { ip: std.sys.Ipv4Addr { addr: 0x7f000001 }, port }, .None)?
+    defer { std.sys.Net.close(move fd) ?? () }
+    std.sys.Net.send(fd, "POST /v1/code HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer $token\r\nContent-Length: ${payload.len()}\r\n\r\n$payload")?
+    let data = std.bytes.Bytes.new()
+    let _ = std.sys.Net.recv_upto(fd, mut data, 512)?
+    data.to_str() ?? ""
+}

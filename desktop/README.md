@@ -8,7 +8,6 @@ nix develop .#desktop
 (cd relay && blood check && blood test && blood build -o mailbox)
 desktop/notiq doctor
 desktop/notiq demo
-sh protocol/test_delivery.sh
 ```
 
 The demo requests a notification and accepts `fill` for two minutes in a simulated terminal field. Only the fixed demo uses terminal output for digits. Real offers never touch the clipboard.
@@ -21,7 +20,7 @@ From this directory, `blood check` checks both targets. With OpenSSL 3 available
 
 ## Hyprland
 
-Use the active Hyprland session with hyprctl, loginctl, a notification server and an unlocked Secret Service collection. On NixOS enable [services.gnome.at-spi2-core.enable](https://mynixos.com/nixpkgs/option/services.gnome.at-spi2-core.enable) and restart the graphical session if org.a11y.Bus is unavailable. The Nix shell supplies OpenSSL 3, GTK 3, gtk-layer-shell, AT-SPI, libnotify, libsecret, procps, qrencode and Caddy. Outside Nix, install those libraries with their development files and the notify-send, secret-tool, pgrep and qrencode tools. Caddy is needed on the desktop only for the isolated TLS test.
+Use the active Hyprland session with hyprctl, loginctl, a notification server and an unlocked Secret Service collection. On NixOS enable [services.gnome.at-spi2-core.enable](https://mynixos.com/nixpkgs/option/services.gnome.at-spi2-core.enable) and restart the graphical session if org.a11y.Bus is unavailable. The Nix shell supplies OpenSSL 3, GTK 3, gtk-layer-shell, AT-SPI, libnotify, libsecret, procps and qrencode. Outside Nix, install those libraries with their development files and the notify-send, secret-tool, pgrep and qrencode tools.
 
 1. Set up [the relay](../relay/README.md). Run `desktop/notiq pair` in a private terminal. Enter the relay hostname and reader token. Keep the terminal large enough to show the whole QR and never share it.
 2. In Android settings choose **Desktop sync → Scan desktop QR**. Check the hostname and confirm. Wait for the terminal to report success. If either side fails, remove the pairing on both and retry.
@@ -44,4 +43,8 @@ Install Blood, Xcode Command Line Tools and Homebrew packages qrencode and opens
 
 Disable the user service or unload the launch agent. Unpair locally and on Android. Delete the installed unit or plist and the local build products. The ~/.local/state/notiq directory contains private IPC and replay metadata only.
 
-For a native Linux smoke test run `nix develop .#desktop --command sh protocol/hyprland_smoke.sh` in Hyprland with dbus-run-session available. It creates a temporary accessibility bus, opens a GTK verification field, simulates approval and checks the inserted synthetic value. It does not change system settings.
+## Integration tests
+
+The desktop test suite builds a temporary copy of the relay executable and runs it on an OS-assigned loopback port. The test uses HTTP and WebSocket directly. Production clients still require HTTPS and WSS. Run `(cd desktop && BLOOD_NO_VERDICT_CACHE=1 blood test -k "loopback delivery")` from the repository root to force a fresh run after relay changes.
+
+For a native Linux smoke test run `(cd protocol/fixture && blood run)` in the desktop Nix shell under Hyprland with dbus-run-session available. It creates a temporary accessibility bus, opens a GTK verification field, simulates approval and checks the inserted synthetic value. It does not change system settings.
