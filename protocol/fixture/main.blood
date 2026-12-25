@@ -1,0 +1,80 @@
+namespace fixture
+
+extern service Gtk {
+    fn init(argc: u64, argv: u64) -> i32 = "gtk_init_check"
+    fn window(kind: i32) -> u64 = "gtk_window_new"
+    fn entry() -> u64 = "gtk_entry_new"
+    fn accessible(obj: u64) -> u64 = "gtk_widget_get_accessible"
+    fn label(obj: u64, name: std.ffi.CStr) = "atk_object_set_name"
+    fn title(obj: u64, name: std.ffi.CStr) = "gtk_window_set_title"
+    fn add(window: u64, child: u64) = "gtk_container_add"
+    fn show(window: u64) = "gtk_widget_show_all"
+    fn focus(entry: u64) = "gtk_widget_grab_focus"
+    fn pump(context: u64, wait: i32) -> i32 = "g_main_context_iteration"
+    fn text(entry: u64) -> std.ffi.CStr = "gtk_entry_get_text"
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host, Gtk } {
+        let atspi = std.sys.Env.var("NOTIQ_ATSPI") ?? ""
+        if atspi.is_empty() {
+            std.sys.Stdio.eprintln("Run from protocol/fixture in the desktop Nix shell")
+            std.sys.Process.exit(1)
+            return
+        }
+        let args = std.os.args()
+        let bus = std.sys.Env.var("DBUS_SESSION_BUS_ADDRESS") ?? ""
+        if args.len() == 0 {
+            // Set the activation path before starting the bus and discard inherited AT-SPI routing.
+            let data = std.sys.Env.var("XDG_DATA_DIRS") ?? ""
+            let cmd = std.sys.command("env")
+            cmd.args = ["-u", "NO_AT_BRIDGE", "-u", "AT_SPI_BUS_ADDRESS",
+                "XDG_DATA_DIRS=$atspi/share:$data", "GTK_A11Y=atspi", "GDK_BACKEND=wayland",
+                "GIO_USE_VFS=local", "dbus-run-session", "--", std.sys.Process.self_path()?, "--private", bus.clone()]
+            cmd.stdout = .Inherit
+            cmd.stderr = .Inherit
+            if std.sys.Process.run_status(cmd)?.status != .Code(0) { std.sys.Process.exit(1) }
+        } else if args.len() != 2 || args[0] != "--private" || bus.is_empty() || bus == args[1] {
+            std.sys.Stdio.eprintln("Expected a private D-Bus session")
+            std.sys.Process.exit(1)
+        } else if !check_fill(atspi)? {
+            std.sys.Stdio.eprintln("GTK fill test failed")
+            std.sys.Process.exit(1)
+        }
+    }
+}
+
+fn check_fill(atspi: str) -> bool needs { Gtk, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let opts = std.sys.SpawnOptions {
+        stdin: .Null, stdout: .Inherit, stderr: .Inherit, own_group: true, reset_sigpipe: true
+    }
+    let registry = std.sys.spawn_io(std.sys.command("$atspi/libexec/at-spi2-registryd"), opts)?
+    defer std.sys.IoChild.abort(move registry)
+    if registry.wait_within(400000000)? is .Some(_) { return false }
+    if Gtk.init(0, 0) == 0 { return false }
+    let window = Gtk.window(0)
+    let entry = Gtk.entry()
+    Gtk.title(window, c"Notiq synthetic OTP test")
+    Gtk.label(Gtk.accessible(entry), c"Verification code")
+    Gtk.add(window, entry)
+    Gtk.show(window)
+    Gtk.focus(entry)
+
+    let cmd = std.sys.command("env")
+    cmd.cwd = "../../desktop"
+    cmd.args = ["BLOOD_NO_VERDICT_CACHE=1", "NOTIQ_PRIVATE_TEST=${std.sys.Process.pid()}",
+                "blood", "test", "linux", "-k", "private GTK field"]
+    let runner = std.sys.spawn_io(cmd, opts)?
+    defer std.sys.IoChild.abort(move runner)
+    let until = std.sys.Clock.now() + 30000000000
+    while std.sys.Clock.now() < until {
+        for i in 0..32 { if Gtk.pump(0, 0) == 0 { break } }
+        if runner.try_wait()? is .Some(status) {
+            if status != .Code(0) || (Gtk.text(entry).to_str() ?? "") != "012345" { return false }
+            std.sys.Stdio.eprintln("GTK field filled")
+            return true
+        }
+        std.sys.Clock.sleep(std.time.Duration { ns: 10000000 })
+    }
+    false
+}

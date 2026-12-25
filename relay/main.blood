@@ -1,0 +1,65 @@
+namespace relay
+
+struct Entry { payload: str, expires: u64 }
+struct Mailbox {
+    queue: Vec<Entry>
+    next_post: u64 = 0
+}
+
+fn dispatch(mut box: Mailbox, request: str, now: u64) -> str {
+    let live: Vec<Entry> = Vec.new()
+    for item in box.queue {
+        if item.expires > now { live.push(Entry { payload: item.payload.clone(), expires: item.expires }) }
+    }
+    box.queue = live
+    if request == "get" {
+        if box.queue.is_empty() { return "empty" }
+        return box.queue[0].payload.clone()
+    }
+    if request == "clear" {
+        box.queue.clear()
+        return "ok"
+    }
+    let parts = request.split(" ")
+    if parts.len() != 2 { return "bad" }
+    if parts[0] == "ack" {
+        if box.queue.is_empty() || box.queue[0].payload != parts[1] { return "bad" }
+        let rest: Vec<Entry> = Vec.new()
+        for i in 1..box.queue.len() {
+            rest.push(Entry { payload: box.queue[i].payload.clone(), expires: box.queue[i].expires })
+        }
+        box.queue = rest
+        return "ok"
+    }
+    if parts[0] != "post" || parts[1].len() > 512 || parts[1].is_empty() { return "bad" }
+    for item in box.queue { if item.payload == parts[1] { return "ok" } }
+    if now < box.next_post || box.queue.len() >= 8 { return "busy" }
+    box.next_post = now + 500
+    box.queue.push(Entry { payload: parts[1].clone(), expires: now + 120000 })
+    "ok"
+}
+
+
+test "reconnect returns the same head until matched acknowledgement" {
+    let box = Mailbox { queue: Vec.new() }
+    assert dispatch(mut box, "post one", 0) == "ok"
+    assert dispatch(mut box, "post one", 1) == "ok"
+    assert dispatch(mut box, "post two", 2) == "busy"
+    assert dispatch(mut box, "post two", 501) == "ok"
+    assert dispatch(mut box, "get", 502) == "one"
+    assert dispatch(mut box, "ack two", 503) == "bad"
+    assert dispatch(mut box, "get", 504) == "one"
+    assert dispatch(mut box, "ack one", 505) == "ok"
+    assert dispatch(mut box, "get", 506) == "two"
+    assert dispatch(mut box, "get", 120501) == "empty"
+}
+
+test "bounded mailbox and revocation" {
+    let box = Mailbox { queue: Vec.new() }
+    for i in 0..8 {
+        assert dispatch(mut box, "post event$i", i * 500) == "ok"
+    }
+    assert dispatch(mut box, "post overflow", 5000) == "busy"
+    assert dispatch(mut box, "clear", 5001) == "ok"
+    assert dispatch(mut box, "get", 5002) == "empty"
+}
