@@ -81,7 +81,8 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: android-actions/setup-android@v3
-      - run: sdkmanager 'platforms;android-37.0' 'build-tools;37.0.0'
+        with:
+          packages: 'platform-tools platforms;android-37.0 build-tools;37.0.0'
       - if: github.event_name == 'workflow_dispatch'
         run: |
           make build/android
