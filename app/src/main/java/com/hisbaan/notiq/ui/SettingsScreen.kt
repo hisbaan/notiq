@@ -25,6 +25,7 @@ class FillSetup(
 @Composable
 fun SettingsScreen(settings: NotiqSettings, fill: FillSetup, update: ((NotiqSettings) -> NotiqSettings) -> Unit, onBack: () -> Unit) {
     Page("Settings", onBack = onBack) {
+        DesktopSettings()
         Section("When a code arrives") {
             SwitchRow("Copy it to the clipboard", settings.copyCodes) { v -> update { it.copy(copyCodes = v) } }
             SwitchRow(

@@ -1,0 +1,10 @@
+Package {
+    name: "linux"
+    version: "0.1.0"
+    entry: "linux.main"
+    deps: [Dep { name: "desktop", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Env] }]
+    ffi: Ffi {
+        symbols: ["memcpy", "gtk_*", "g_*", "gdk_*", "atspi_*"]
+        linux: Link { libs: ["gtk-3", "gtk-layer-shell", "gdk-3", "atspi", "glib-2.0", "gobject-2.0"] }
+    }
+}

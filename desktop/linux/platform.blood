@@ -1,0 +1,250 @@
+namespace linux
+
+extern service Native {
+    fn init(argc: u64, argv: u64) -> i32 = "gtk_init_check"
+    fn window(kind: i32) -> u64 = "gtk_window_new"
+    fn button(label: std.ffi.CStr) -> u64 = "gtk_toggle_button_new_with_label"
+    fn active(button: u64) -> i32 = "gtk_toggle_button_get_active"
+    fn reset(button: u64, active: i32) = "gtk_toggle_button_set_active"
+    fn add(window: u64, child: u64) = "gtk_container_add"
+    fn show(widget: u64) = "gtk_widget_show_all"
+    fn hide(widget: u64) = "gtk_widget_hide"
+    fn pump(context: u64, blocking: i32) -> i32 = "g_main_context_iteration"
+    fn layer(window: u64) = "gtk_layer_init_for_window"
+    fn keyboard(window: u64, mode: i32) = "gtk_layer_set_keyboard_mode"
+    fn overlay(window: u64, layer: i32) = "gtk_layer_set_layer"
+    fn anchor(window: u64, edge: i32, on: i32) = "gtk_layer_set_anchor"
+    fn monitor(window: u64, monitor: u64) = "gtk_layer_set_monitor"
+    fn margin(window: u64, edge: i32, amount: i32) = "gtk_layer_set_margin"
+    fn display() -> u64 = "gdk_display_get_default"
+    fn screen(display: u64, x: i32, y: i32) -> u64 = "gdk_display_get_monitor_at_point"
+    fn bounds(monitor: u64, mut rect: Rect) = "gdk_monitor_get_geometry"
+    fn start() -> i32 = "atspi_init"
+    fn desktop(index: i32) -> u64 = "atspi_get_desktop"
+    fn count(obj: u64, err: u64) -> i32 = "atspi_accessible_get_child_count"
+    fn child(obj: u64, i: i32, err: u64) -> u64 = "atspi_accessible_get_child_at_index"
+    fn pid(obj: u64, err: u64) -> u32 = "atspi_accessible_get_process_id"
+    fn invalidate(obj: u64) = "atspi_accessible_clear_cache"
+    fn states(obj: u64) -> u64 = "atspi_accessible_get_state_set"
+    fn has(states: u64, state: i32) -> i32 = "atspi_state_set_contains"
+    fn role(obj: u64, err: u64) -> i32 = "atspi_accessible_get_role"
+    fn name(obj: u64, err: u64) -> Option<std.ffi.CStr> = "atspi_accessible_get_name"
+    fn description(obj: u64, err: u64) -> Option<std.ffi.CStr> = "atspi_accessible_get_description"
+    fn size(obj: u64, err: u64) -> i32 = "atspi_text_get_character_count"
+    fn copy_rect(mut dest: Rect, src: std.ffi.Ptr<Rect>, size: u64) -> u64 = "memcpy"
+    fn extents(obj: u64, coord: i32, err: u64) -> std.ffi.Ptr<Rect> = "atspi_component_get_extents"
+    fn insert(obj: u64, at: i32, @ptr text: [u8], len: i32, err: u64) -> i32 = "atspi_editable_text_insert_text"
+    fn unref(obj: u64) = "g_object_unref"
+    fn free(obj: u64) = "g_free"
+    fn free_str(obj: std.ffi.CStr) = "g_free"
+}
+
+@repr(C) @derive(Copy)
+struct Rect { x: i32, y: i32, width: i32, height: i32 }
+@derive(Copy)
+struct Surface {
+    window: u64 = 0
+    button: u64 = 0
+    field: u64 = 0
+    scan_after: u64 = 0
+}
+@derive(Copy)
+struct Window { pid: u32, x: i32, y: i32 }
+
+fn active_window() -> Option<Window> needs { std.sys.Process } {
+    let cmd = std.sys.command("hyprctl")
+    cmd.args = ["-j", "activewindow"]
+    cmd.timeout_ns = 500000000
+    let output = try { std.sys.Process.run_status(cmd)? } catch { std.sys.IoError { .. } => return .None }
+    let root = std.json.Cursor.new(output.stdout)
+    try {
+        let pid = root.field("pid")?.as_u64()?
+        let at = root.field("at")?
+        let x = at.index(0)?.as_i64()?
+        let y = at.index(1)?.as_i64()?
+        Option.Some(Window { pid: pid.to_u32(), x: x.to_i32(), y: y.to_i32() })
+    } catch { std.json.Bad { .. } => .None }
+}
+
+fn locked() -> bool needs { std.sys.Process } {
+    if desktop.run_tool("pgrep", ["-x", "hyprlock"]) { return true }
+    let cmd = std.sys.command("loginctl")
+    cmd.args = ["show-session", "auto", "-p", "LockedHint", "--value"]
+    cmd.timeout_ns = 500000000
+    let result = try { std.sys.Process.run_status(cmd)? } catch { std.sys.IoError { .. } => return true }
+    result.stdout.trim() != "no"
+}
+
+fn label(value: Option<std.ffi.CStr>) -> bool needs { Native } {
+    let .Some(s) = value else { return false }
+    defer Native.free_str(s)
+    desktop.otp_label(s.to_str() ?? "")
+}
+
+fn valid(obj: u64) -> bool needs { Native } {
+    let states = Native.states(obj)
+    if states == 0 { return false }
+    defer Native.unref(states)
+    // AT-SPI FOCUSED, EDITABLE, SHOWING and ENTRY or TEXT.
+    if Native.has(states, 12) == 0 || Native.has(states, 7) == 0 || Native.has(states, 25) == 0 { return false }
+    let role = Native.role(obj, 0)
+    (role == 79 || role == 61) && Native.size(obj, 0) == 0 &&
+        (label(Native.name(obj, 0)) || label(Native.description(obj, 0)))
+}
+
+// Return one owned accessible. Release all other references during the bounded walk.
+fn find_field(obj: u64, pid: u32, depth: u32, mut budget: i32) -> u64 needs { Native } {
+    if budget <= 0 || depth > 18 { return 0 }
+    let count = Native.count(obj, 0)
+    let i: i32 = 0
+    while i < count && budget > 0 {
+        let child = Native.child(obj, i, 0)
+        i += 1
+        budget -= 1
+        if child == 0 { continue }
+        if depth != 0 || Native.pid(child, 0) == pid {
+            if valid(child) { return child }
+            let found = find_field(child, pid, depth + 1, mut budget)
+            if found != 0 { Native.unref(child); return found }
+        }
+        Native.unref(child)
+    }
+    0
+}
+
+fn dismiss(mut ui: Surface) needs { Native } {
+    if ui.window != 0 { Native.hide(ui.window); Native.reset(ui.button, 0) }
+    if ui.field != 0 { Native.unref(ui.field); ui.field = 0 }
+}
+
+fn position(ui: Surface, active: Window) needs { Native } {
+    let ptr = Native.extents(ui.field, 1, 0)
+    if ptr.is_null() { Native.hide(ui.window); return }
+    defer Native.free(ptr.raw())
+    let rect = Rect { x: 0, y: 0, width: 0, height: 0 }
+    let _ = Native.copy_rect(mut rect, ptr, std.mem.size_of<Rect>())
+    let x = active.x + rect.x
+    let y = active.y + rect.y
+    let screen = Native.screen(Native.display(), x, y)
+    if screen == 0 || rect.width <= 0 || rect.height <= 0 { Native.hide(ui.window); return }
+    let b = Rect { x: 0, y: 0, width: 0, height: 0 }
+    Native.bounds(screen, mut b)
+    let left = x - b.x
+    let top = y - b.y
+    if left < 0 || top < 0 || left >= b.width || top >= b.height { Native.hide(ui.window); return }
+    Native.monitor(ui.window, screen)
+    Native.margin(ui.window, 0, if left + 120 > b.width { b.width - 120 } else { left })
+    Native.margin(ui.window, 2, if top + rect.height + 50 < b.height { top + rect.height + 4 } else { top - 42 })
+    Native.show(ui.window)
+}
+
+fn platform(mut ui: Surface, mut session: desktop.Session, activate: bool) -> bool needs { Native, std.sys.Process, std.sys.Clock } {
+    if ui.window != 0 {
+        for i in 0..32 { if Native.pump(0, 0) == 0 { break } }
+    }
+    if !desktop.pending(session) { dismiss(mut ui); return false }
+    if ui.window == 0 {
+        if Native.init(0, 0) == 0 || Native.start() > 1 { desktop.clear_offer(mut session); return false }
+        ui.window = Native.window(0)
+        ui.button = Native.button(c"Fill code")
+        Native.layer(ui.window)
+        Native.overlay(ui.window, 3)
+        Native.keyboard(ui.window, 0)
+        Native.anchor(ui.window, 0, 1)
+        Native.anchor(ui.window, 2, 1)
+        Native.add(ui.window, ui.button)
+    }
+    let clicked = activate || Native.active(ui.button) != 0
+    if clicked && ui.field == 0 { return false }
+    let now = desktop.wall_ms()
+    if !clicked && now < ui.scan_after { return false }
+    ui.scan_after = now + 300
+    if locked() { dismiss(mut ui); desktop.clear_offer(mut session); return false }
+    let .Some(active) = active_window() else { dismiss(mut ui); return false }
+    if ui.field != 0 { Native.invalidate(ui.field) }
+    if ui.field != 0 && (!valid(ui.field) || Native.pid(ui.field, 0) != active.pid) { dismiss(mut ui); return false }
+    if clicked {
+        let target = "${ui.field}"
+        let .Some(digits) = desktop.take(mut session, target) else { dismiss(mut ui); return false }
+        let text = std.bytes.Bytes.new()
+        text.push_str(digits)
+        text.push_byte(0)
+        let ok = Native.insert(ui.field, 0, text, digits.len().to_i32(), 0) != 0
+        dismiss(mut ui)
+        return ok
+    }
+    if ui.field == 0 {
+        let root = Native.desktop(0)
+        if root == 0 { return false }
+        let budget: i32 = 256
+        ui.field = find_field(root, active.pid, 0, mut budget)
+        Native.unref(root)
+        if ui.field != 0 { desktop.focus(mut session, "${ui.field}") }
+    }
+    if ui.field != 0 { position(ui, active) }
+    false
+}
+
+test "private GTK field" {
+    provide { std.sys.Host, Native, Local } {
+        if std.sys.Env.var("NOTIQ_PRIVATE_TEST") is .Some(pid) {
+            let session = desktop.demo_session()
+            let inserted = false
+            for i in 0..40 {
+                let .Some(window) = active_window() else { std.sys.Clock.sleep(std.time.Duration { ns: 100000000 }); continue }
+                if "${window.pid}" != pid { std.sys.Clock.sleep(std.time.Duration { ns: 100000000 }); continue }
+                let approve = i % 2 == 1
+                if desktop.Platform.poll(mut session, approve) { inserted = true; break }
+                std.sys.Clock.sleep(std.time.Duration { ns: 100000000 })
+            }
+            assert inserted
+        }
+    }
+}
+
+layer Local: desktop.Platform needs { Native, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    let state: std.cell.Cell<Surface> = std.cell.Cell.new(Surface {})
+
+    fn doctor() -> bool fails { std.sys.IoError } {
+        let compositor = desktop.run_tool("hyprctl", ["version"])
+        let notify = desktop.run_tool("notify-send", ["--version"]) &&
+            desktop.run_tool("busctl", ["--user", "call", "org.freedesktop.Notifications",
+                "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "GetServerInformation"])
+        let access = desktop.run_tool("busctl", ["--user", "call", "org.a11y.Bus",
+            "/org/a11y/bus", "org.a11y.Bus", "GetAddress"])
+        desktop.report("Hyprland", compositor)?
+        desktop.report("Notifications", notify)?
+        desktop.report("AT-SPI bus", access)?
+        if compositor && !access {
+            std.sys.Stdio.write_out("Check org.a11y.Bus activation. On NixOS see services.gnome.at-spi2-core.enable.\n")?
+        }
+        compositor && notify && access
+    }
+
+    fn notify(demo: bool) -> bool {
+        let message = if demo { "Test verification code available" } else { "Verification code available" }
+        desktop.run_tool("notify-send", ["--app-name=Notiq", "Notiq", message])
+    }
+
+    fn load_secret() -> str {
+        let cmd = std.sys.command("secret-tool")
+        cmd.args = ["lookup", "service", "notiq", "username", "desktop"]
+        let result = try { std.sys.Process.run_status(cmd)? } catch { std.sys.IoError { .. } => return "" }
+        result.stdout.trim()
+    }
+
+    fn store_secret(value: str) -> bool {
+        desktop.pipe_to("secret-tool", ["store", "--label=Notiq desktop", "service", "notiq", "username", "desktop"], value) == "ok"
+    }
+
+    fn forget_secret() -> bool {
+        desktop.run_tool("secret-tool", ["clear", "service", "notiq", "username", "desktop"])
+    }
+
+    fn poll(mut session: desktop.Session, activate: bool) -> bool {
+        let ui = state.get()
+        let result = platform(mut ui, mut session, activate)
+        state.set(ui)
+        result
+    }
+}

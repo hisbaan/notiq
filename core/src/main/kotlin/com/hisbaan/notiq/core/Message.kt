@@ -1,6 +1,6 @@
 package com.hisbaan.notiq.core
 
-/** One incoming message, whatever it came from (a notification today; maybe IMAP later). */
+/** An incoming message normalized for extraction and duplicate detection. */
 data class Message(
     /** Stable for updates of the same notification or conversation. */
     val key: String,

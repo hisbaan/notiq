@@ -1,0 +1,7 @@
+namespace linux
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host, Native, desktop.Runtime, Local } {
+        desktop.cli()?
+    }
+}

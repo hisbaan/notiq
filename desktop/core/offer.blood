@@ -1,0 +1,62 @@
+namespace desktop
+
+struct Offer {
+    digits: str
+    received_ms: u64
+    target: str
+}
+
+// A failed focus or freshness check consumes the offer so a later click cannot reuse it.
+fn consume(mut offer: Offer, now_ms: u64, focused: str, empty: bool) -> Option<str> {
+    if offer.digits.is_empty() { return .None }
+    if now_ms < offer.received_ms || now_ms - offer.received_ms >= 120000 ||
+        !empty || focused.is_empty() || focused != offer.target {
+        offer.digits = ""
+        return .None
+    }
+    let value = offer.digits.clone()
+    offer.digits = ""
+    .Some(value)
+}
+
+fn synthetic() -> Offer {
+    Offer { digits: "012345", received_ms: 0, target: "demo" }
+}
+
+test "fill once and preserve leading zero" {
+    let offer = synthetic()
+    assert consume(mut offer, 119999, "demo", true) == Option.Some("012345")
+    assert consume(mut offer, 119999, "demo", true) is .None
+}
+
+test "expiry includes the deadline" {
+    let offer = synthetic()
+    assert consume(mut offer, 120000, "demo", true) is .None
+}
+
+test "focus change cancels even if focus returns" {
+    let offer = synthetic()
+    assert consume(mut offer, 1, "other", true) is .None
+    assert consume(mut offer, 2, "demo", true) is .None
+}
+
+test "never overwrite a populated field" {
+    let offer = synthetic()
+    assert consume(mut offer, 0, "demo", false) is .None
+}
+
+pub fn otp_label(label: str) -> bool {
+    let bytes = std.bytes.Bytes.new()
+    for i in 0..label.len() { bytes.push_byte(std.text.ascii_lower(label.byte(i))) }
+    let lower = bytes.to_str() ?? ""
+    for phrase in ["otp", "one time code", "one-time code", "one-time password", "verification code", "security code", "2fa code", "authentication code"] {
+        if lower == phrase || lower.starts_with("$phrase ") || lower.ends_with(" $phrase") || lower.contains(" $phrase ") || lower.starts_with("$phrase:") || lower.contains(" $phrase:") { return true }
+    }
+    false
+}
+
+test "OTP labels exclude unrelated words" {
+    assert otp_label("Verification Code")
+    assert otp_label("Your OTP:")
+    assert !otp_label("Hotplate")
+}

@@ -28,18 +28,30 @@
       androidSdk = androidComposition.androidsdk;
       sdkRoot = "${androidSdk}/libexec/android-sdk";
     in {
-      devShells.${system}.default = pkgs.mkShell {
-        packages = [
-          androidSdk
-          pkgs.jdk17
-          pkgs.gradle
-        ];
+      # Use the host Blood installation and keep Android SDK evaluation separate.
+      devShells.${system} = {
+        desktop = pkgs.mkShell {
+          LIBRARY_PATH = pkgs.lib.makeLibraryPath (with pkgs; [ openssl gtk3 gtk-layer-shell at-spi2-core glib ]);
+          LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath (with pkgs; [ openssl gtk3 gtk-layer-shell at-spi2-core glib ]);
+          NOTIQ_ATSPI = "${pkgs.at-spi2-core}";
+          packages = with pkgs; [
+            qrencode libnotify procps libsecret openssl
+          ];
+        };
 
-        ANDROID_HOME = sdkRoot;
-        ANDROID_SDK_ROOT = sdkRoot;
-        JAVA_HOME = pkgs.jdk17.home;
-        # AGP downloads a dynamically linked aapt2 from Maven; use the SDK's patched one.
-        GRADLE_OPTS = "-Dorg.gradle.project.android.aapt2FromMavenOverride=${sdkRoot}/build-tools/${buildToolsVersion}/aapt2";
+        default = pkgs.mkShell {
+          packages = [
+            androidSdk
+            pkgs.jdk17
+            pkgs.gradle
+          ];
+
+          ANDROID_HOME = sdkRoot;
+          ANDROID_SDK_ROOT = sdkRoot;
+          JAVA_HOME = pkgs.jdk17.home;
+          # AGP downloads a dynamically linked aapt2 from Maven; use the SDK's patched one.
+          GRADLE_OPTS = "-Dorg.gradle.project.android.aapt2FromMavenOverride=${sdkRoot}/build-tools/${buildToolsVersion}/aapt2";
+        };
       };
     };
 }

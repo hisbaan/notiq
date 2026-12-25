@@ -1,0 +1,205 @@
+namespace macos
+
+@repr(C) @derive(Copy)
+struct Point { x: f64, y: f64 }
+@repr(C) @derive(Copy)
+struct Rect { x: f64, y: f64, w: f64, h: f64 }
+
+extern service Native {
+    fn trusted() -> u8 = "AXIsProcessTrusted"
+    fn system() -> u64 = "AXUIElementCreateSystemWide"
+    fn attr(element: u64, key: u64, mut value: u64) -> i32 = "AXUIElementCopyAttributeValue"
+    fn set(element: u64, key: u64, value: u64) -> i32 = "AXUIElementSetAttributeValue"
+    fn point(value: u64, kind: i32, mut out: Point) -> u8 = "AXValueGetValue"
+    fn string(alloc: u64, text: std.ffi.CStr, encoding: u32) -> u64 = "CFStringCreateWithCString"
+    fn from_bytes(alloc: u64, @ptr bytes: [u8], len: i64, encoding: u32, external: u8) -> u64 = "CFStringCreateWithBytes"
+    fn kind(obj: u64) -> u64 = "CFGetTypeID"
+    fn string_type() -> u64 = "CFStringGetTypeID"
+    fn utf8(obj: u64, @ptr mut out: [u8], max: i64, encoding: u32) -> u8 = "CFStringGetCString"
+    fn release(obj: u64) = "CFRelease"
+    fn equal(a: u64, b: u64) -> u8 = "CFEqual"
+    fn session() -> u64 = "CGSessionCopyCurrentDictionary"
+    fn lookup(obj: u64, key: u64) -> u64 = "CFDictionaryGetValue"
+    fn boolean(obj: u64) -> u8 = "CFBooleanGetValue"
+    fn class_named(name: std.ffi.CStr) -> u64 = "objc_getClass"
+    fn selector(name: std.ffi.CStr) -> u64 = "sel_registerName"
+    fn send(obj: u64, sel: u64) -> u64 = "objc_msgSend"
+    fn one(obj: u64, sel: u64, arg: u64) -> u64 = "objc_msgSend"
+    fn panel(obj: u64, sel: u64, move r: Rect, style: u64, backing: u64, delayed: u8) -> u64 = "objc_msgSend"
+    fn frame(obj: u64, sel: u64) -> Rect = "objc_msgSend"
+    fn button(obj: u64, sel: u64, move r: Rect) -> u64 = "objc_msgSend"
+    fn origin(obj: u64, sel: u64, move point: Point) = "objc_msgSend"
+    fn event(obj: u64, sel: u64, mask: u64, date: u64, mode: u64, dequeue: u8) -> u64 = "objc_msgSend"
+    fn save(chain: u64, n: u32, service_name: std.ffi.CStr, m: u32, account: std.ffi.CStr, size: u32, @ptr data: [u8], item: u64) -> i32 = "SecKeychainAddGenericPassword"
+    fn find(chain: u64, n: u32, service_name: std.ffi.CStr, m: u32, account: std.ffi.CStr, mut len: u32, mut data: u64, mut item: u64) -> i32 = "SecKeychainFindGenericPassword"
+    fn free_content(attrs: u64, data: u64) -> i32 = "SecKeychainItemFreeContent"
+    fn remove(item: u64) -> i32 = "SecKeychainItemDelete"
+    fn copy(@ptr mut dest: [u8], data: u64, size: u64) -> u64 = "memcpy"
+}
+
+fn keychain(remove: bool) -> str needs { Native } {
+    let len: u32 = 0
+    let data: u64 = 0
+    let item: u64 = 0
+    if Native.find(0, 5, c"notiq", 7, c"desktop", mut len, mut data, mut item) != 0 { return "" }
+    defer { let _ = Native.free_content(0, data); Native.release(item) }
+    if remove { return if Native.remove(item) == 0 { "ok" } else { "" } }
+    if len > 1024 || data == 0 { return "" }
+    let buf: [u8; 1024] = [0; 1024]
+    let _ = Native.copy(mut buf, data, len.to_u64())
+    std.text.from_utf8_slice(buf[0..len.to_u64()]) ?? ""
+}
+
+fn cf(text: std.ffi.CStr) -> u64 needs { Native } { Native.string(0, text, 0x08000100) }
+fn attr(obj: u64, name: std.ffi.CStr) -> u64 needs { Native } {
+    let key = cf(name)
+    defer Native.release(key)
+    let result: u64 = 0
+    if Native.attr(obj, key, mut result) != 0 { return 0 }
+    result
+}
+
+fn text_attr(obj: u64, name: std.ffi.CStr) -> str needs { Native } {
+    let value = attr(obj, name)
+    if value == 0 { return "missing" }
+    defer Native.release(value)
+    let buf: [u8; 512] = [0; 512]
+    if Native.kind(value) != Native.string_type() || Native.utf8(value, mut buf, 512, 0x08000100) == 0 { return "missing" }
+    let len = std.bytes.find_byte(buf, 0, 512, 0)
+    std.text.from_utf8_slice(buf[0..len]) ?? "missing"
+}
+
+fn locked() -> bool needs { Native } {
+    let dict = Native.session()
+    if dict == 0 { return true }
+    defer Native.release(dict)
+    let key = cf(c"CGSSessionScreenIsLocked")
+    defer Native.release(key)
+    let flag = Native.lookup(dict, key)
+    flag != 0 && Native.boolean(flag) != 0
+}
+
+@derive(Copy)
+struct Surface { app: u64 = 0, panel: u64 = 0, button: u64 = 0, field: u64 = 0 }
+fn msg(obj: u64, op: std.ffi.CStr) -> u64 needs { Native } { Native.send(obj, Native.selector(op)) }
+fn set(obj: u64, op: std.ffi.CStr, arg: u64) needs { Native } { let _ = Native.one(obj, Native.selector(op), arg) }
+
+fn setup(mut ui: Surface) needs { Native } {
+    ui.app = msg(Native.class_named(c"NSApplication"), c"sharedApplication")
+    set(ui.app, c"setActivationPolicy:", 1)
+    let _ = msg(ui.app, c"finishLaunching")
+    let rect = Rect { x: 0.0, y: 0.0, w: 104.0, h: 34.0 }
+    // NSWindowStyleMaskNonactivatingPanel, NSBackingStoreBuffered.
+    ui.panel = Native.panel(msg(Native.class_named(c"NSPanel"), c"alloc"), Native.selector(c"initWithContentRect:styleMask:backing:defer:"), rect, 128, 2, 0)
+    set(ui.panel, c"setLevel:", 3)
+    set(ui.panel, c"setHidesOnDeactivate:", 0)
+    ui.button = Native.button(msg(Native.class_named(c"NSButton"), c"alloc"), Native.selector(c"initWithFrame:"), rect)
+    set(ui.button, c"setButtonType:", 2)
+    let title = cf(c"Fill code")
+    set(ui.button, c"setTitle:", title)
+    Native.release(title)
+    set(ui.panel, c"setContentView:", ui.button)
+}
+
+fn dismiss(mut ui: Surface) needs { Native } {
+    if ui.panel != 0 { set(ui.panel, c"orderOut:", 0); set(ui.button, c"setState:", 0) }
+    if ui.field != 0 { Native.release(ui.field); ui.field = 0 }
+}
+
+fn platform(mut ui: Surface, mut session: desktop.Session, activate: bool) -> bool needs { Native, std.sys.Clock } {
+    if !desktop.pending(session) { dismiss(mut ui); return false }
+    let pool = msg(Native.class_named(c"NSAutoreleasePool"), c"new")
+    defer { let _ = msg(pool, c"drain") }
+    if Native.trusted() == 0 || locked() { dismiss(mut ui); desktop.clear_offer(mut session); return false }
+    if ui.app == 0 { setup(mut ui) }
+    let mode = cf(c"kCFRunLoopDefaultMode")
+    defer Native.release(mode)
+    for i in 0..32 {
+        let event = Native.event(ui.app, Native.selector(c"nextEventMatchingMask:untilDate:inMode:dequeue:"), 0xffffffffffffffff, 0, mode, 1)
+        if event == 0 { break }
+        set(ui.app, c"sendEvent:", event)
+    }
+    let system = Native.system()
+    defer Native.release(system)
+    let obj = attr(system, c"AXFocusedUIElement")
+    if obj == 0 { dismiss(mut ui); return false }
+    if text_attr(obj, c"AXRole") != "AXTextField" || text_attr(obj, c"AXSubrole") == "AXSecureTextField" ||
+       !(desktop.otp_label(text_attr(obj, c"AXTitle")) || desktop.otp_label(text_attr(obj, c"AXDescription")) || desktop.otp_label(text_attr(obj, c"AXPlaceholderValue"))) ||
+       text_attr(obj, c"AXValue") != "" {
+        Native.release(obj)
+        dismiss(mut ui)
+        return false
+    }
+    if ui.field != 0 && Native.equal(obj, ui.field) == 0 { Native.release(obj); dismiss(mut ui); return false }
+    if ui.field == 0 {
+        ui.field = obj
+        desktop.focus(mut session, "$obj")
+    } else {
+        Native.release(obj)
+        if activate || msg(ui.button, c"state") != 0 {
+            let target = "${ui.field}"
+            let .Some(digits) = desktop.take(mut session, target) else { dismiss(mut ui); return false }
+            let value = Native.from_bytes(0, digits, digits.len().to_i64(), 0x08000100, 0)
+            let key = cf(c"AXValue")
+            let ok = Native.set(ui.field, key, value) == 0
+            Native.release(key)
+            Native.release(value)
+            dismiss(mut ui)
+            return ok
+        }
+    }
+    let pos = attr(ui.field, c"AXPosition")
+    if pos != 0 {
+        defer Native.release(pos)
+        let point = Point { x: 0.0, y: 0.0 }
+        if Native.point(pos, 1, mut point) != 0 {
+            let screen = msg(msg(Native.class_named(c"NSScreen"), c"screens"), c"firstObject")
+            let frame = Native.frame(screen, Native.selector(c"frame"))
+            Native.origin(ui.panel, Native.selector(c"setFrameOrigin:"), Point { x: point.x, y: frame.h - point.y + 4.0 })
+            let _ = msg(ui.panel, c"orderFrontRegardless")
+        }
+    }
+    false
+}
+
+layer Local: desktop.Platform needs { Native, std.sys.Clock, std.sys.Stdio } {
+    let state: std.cell.Cell<Surface> = std.cell.Cell.new(Surface {})
+
+    fn doctor() -> bool fails { std.sys.IoError } {
+        let trusted = Native.trusted() != 0
+        desktop.report("Accessibility", trusted)?
+        trusted
+    }
+
+    fn notify(demo: bool) -> bool {
+        let pool = msg(Native.class_named(c"NSAutoreleasePool"), c"new")
+        defer { let _ = msg(pool, c"drain") }
+        let center = msg(Native.class_named(c"NSUserNotificationCenter"), c"defaultUserNotificationCenter")
+        if center == 0 { return false }
+        let note = msg(Native.class_named(c"NSUserNotification"), c"new")
+        defer { let _ = msg(note, c"release") }
+        let title = cf(c"Notiq")
+        let message = if demo { cf(c"Test verification code available") } else { cf(c"Verification code available") }
+        set(note, c"setTitle:", title)
+        set(note, c"setInformativeText:", message)
+        Native.release(title)
+        Native.release(message)
+        set(center, c"deliverNotification:", note)
+        true
+    }
+
+    fn load_secret() -> str { keychain(false) }
+
+    fn store_secret(value: str) -> bool {
+        Native.save(0, 5, c"notiq", 7, c"desktop", value.len().to_u32(), value, 0) == 0
+    }
+
+    fn forget_secret() -> bool { keychain(true) == "ok" }
+
+    fn poll(mut session: desktop.Session, activate: bool) -> bool {
+        let ui = state.get()
+        let result = platform(mut ui, mut session, activate)
+        state.set(ui)
+        result
+    }
+}

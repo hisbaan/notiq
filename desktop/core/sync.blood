@@ -1,0 +1,103 @@
+namespace desktop
+
+pub extern service Terminal {
+    fn password(prompt: std.ffi.CStr) -> Option<std.ffi.CStr> = "getpass"
+}
+
+struct Config { host: str, reader: str, publisher: str, key: str }
+
+pub fn pipe_to(program: str, args: Vec<str>, input: str) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
+    cmd.args = args.clone()
+    let child = try { std.sys.spawn_stdin(cmd)? } catch { std.sys.IoError { .. } => return "" }
+    try { child.write_all(input)? } catch {
+        std.sys.IoError { .. } => { std.sys.PipeChild.abort(move child); return "" }
+    }
+    let result = try { std.sys.PipeChild.close(move child)? } catch { std.sys.IoError { .. } => return "" }
+    if result.status != .Code(0) { return "" }
+    if result.stdout.is_empty() { return "ok" }
+    result.stdout.clone()
+}
+
+pub fn wall_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.wall().ns.to_u64() / 1000000 }
+fn deadline() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() + 5000000000 }
+
+fn receive(mut ws: http.WsConn, until: u64) -> str
+needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { http.WsConnError } {
+    while std.sys.Clock.now() < until {
+        match ws.next_event(until)? {
+            .Some(.Message(.Text(value))) => return value.clone()
+            .None | .Some(.Closed(_)) => return ""
+            _ => ()
+        }
+    }
+    ""
+}
+
+fn dial_config(opt_in: str) -> http.WsDialConfig {
+    http.WsDialConfig { allow_private_ips: opt_in == "1" }
+}
+
+fn connect(config: Config) -> http.WsConn
+needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.sys.Env }
+fails { http.WsConnError } {
+    http.WsConn.connect("wss://${config.host}/v1/receive", [("Authorization", "Bearer ${config.reader}")], .None, dial_config(std.sys.Env.var("NOTIQ_ALLOW_PRIVATE_IPS") ?? ""))?
+}
+
+fn register(mut ws: http.WsConn, publisher: str) -> bool
+needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { http.WsConnError } {
+    ws.send_text(publisher, deadline())?
+    receive(mut ws, deadline())? == "ready"
+}
+
+fn pair_proof(key: str, frame: str) -> str {
+    let secret: [u8; 32] = [0; 32]
+    if (std.enc.base64_decode_into(key, .UrlNoPad, mut secret) ?? 0) != 32 { return "" }
+    let mac: [u8; 32] = [0; 32]
+    let input = "notiq2 confirm $frame"
+    std.crypto.hmac_sha256_into(secret, std.bytes.of_str(input).view_of(), mut mac)
+    std.enc.hex_32(mac)
+}
+
+fn pair(mut ws: http.WsConn, config: Config) -> bool
+needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process, Crypto, Platform }
+fails { http.WsConnError, std.sys.IoError } {
+    let expires = wall_ms() + 120000
+    let qr = pipe_to("qrencode", ["-t", "UTF8"], "notiq2 ${config.host} ${config.publisher} ${config.key} $expires")
+    if qr.is_empty() { return false }
+    std.sys.Stdio.write_out("\x1b[?1049hConfirm ${config.host} on your phone. QR expires in two minutes.\n$qr")?
+    defer { std.sys.Stdio.write_out("\x1b[?1049l") ?? () }
+    let until = std.sys.Clock.now() + 120000000000
+    while wall_ms() < expires {
+        let frame = receive(mut ws, until)?
+        if frame.is_empty() { return false }
+        let message = open_frame(config.key, frame)
+        let parts = message.split(" ")
+        if parts.len() == 2 && parts[0] == "pair" && parts[1].len() == 43 && wall_ms() < expires {
+            let proof = pair_proof(parts[1], frame)
+            if proof.is_empty() || !Platform.store_secret("${config.host} ${config.reader} ${config.publisher} ${parts[1]}") { return false }
+            ws.send_text("confirm $proof", deadline())?
+            return receive(mut ws, deadline())? == "confirmed"
+        }
+        ws.send_text("ack", deadline())?
+    }
+    false
+}
+
+fn prompt() -> Option<Config> needs { Terminal, std.sys.Random, std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("Relay host (without https://): ")?
+    let buf = std.bytes.Bytes.new()
+    if std.sys.Stdio.read_in(mut buf)? == 0 { return .None }
+    let host = (buf.to_str() ?? "").trim()
+    if host.is_empty() || host.len() > 253 { return .None }
+    for c in host.chars() {
+        if !(c >= 65 && c <= 90 || c >= 97 && c <= 122 || c >= 48 && c <= 57 || c == 45 || c == 46 || c == 58) { return .None }
+    }
+    let .Some(pass) = Terminal.password(c"Relay reader token: ") else { return .None }
+    let reader = pass.to_str() ?? ""
+    if reader.len() != 64 { return .None }
+    for c in reader.chars() { if !(c >= 48 && c <= 57 || c >= 97 && c <= 102) { return .None } }
+    let publisher = std.enc.hex_32(std.crypto.sha256(std.sys.Random.bytes(32) ?? return .None))
+    let key = encode(std.sys.Random.bytes(32) ?? return .None)
+    .Some(Config { host, reader, publisher, key })
+}
