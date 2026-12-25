@@ -23,7 +23,7 @@ test "loopback delivery" {
         let port = std.num.parse_u16(ready.to_str()?.trim())?
 
         let ws = http.WsConn.connect("ws://127.0.0.1:$port/v1/receive", [("Authorization", "Bearer $token")], .None,
-            http.WsDialConfig { allow_insecure: true, allow_private_ips: true })?
+            http.WsDialConfig { allow_insecure: true, allow_private_ips: dial_config("1").allow_private_ips })?
         defer http.WsConn.abort(move ws)
         assert register(mut ws, publisher)?
         let frame = std.sys.Fs.read_text("../protocol/vector.txt")?.trim()
@@ -40,20 +40,55 @@ test "loopback delivery" {
         assert received == frame
         assert open_frame("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8", received) == "receive 1700000000000 012345"
         ws.send_text("ack", deadline())?
+        std.sys.Clock.sleep(std.time.Duration { ns: 550000000 })
+        assert post_test(port, publisher, "pairing")?.starts_with("HTTP/1.1 204 ")
+        assert receive(mut ws, deadline())? == "pairing"
+        assert confirmation_test(port, "wrong")?.starts_with("HTTP/1.1 403 ")
+        assert confirmation_test(port, publisher)?.starts_with("HTTP/1.1 204 ")
+        let proof = pair_proof("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8", "pairing")
+        ws.send_text("confirm $proof", deadline())?
+        assert receive(mut ws, deadline())? == "confirmed"
+        assert confirmation_test(port, publisher)?.ends_with(proof)
     }
 }
 
 test "terminal pairing QR" {
     provide { std.sys.Host } {
-        assert pipe_to("qrencode", ["-t", "UTF8"], "notiq1 test").contains("\n")
+        assert pipe_to("qrencode", ["-t", "UTF8"], "notiq2 test").contains("\n")
     }
 }
 
 priv fn post_test(port: u16, token: str, payload: str) -> str needs { std.sys.Net } fails { std.sys.IoError } {
+    request_test(port, "POST /v1/code HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer $token\r\nContent-Length: ${payload.len()}\r\n\r\n$payload")?
+}
+
+priv fn confirmation_test(port: u16, token: str) -> str needs { std.sys.Net } fails { std.sys.IoError } {
+    request_test(port, "GET /v1/confirmation HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer $token\r\n\r\n")?
+}
+
+priv fn request_test(port: u16, request: str) -> str needs { std.sys.Net } fails { std.sys.IoError } {
     let fd = std.sys.Net.connect(.V4 { ip: std.sys.Ipv4Addr { addr: 0x7f000001 }, port }, .None)?
     defer { std.sys.Net.close(move fd) ?? () }
-    std.sys.Net.send(fd, "POST /v1/code HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer $token\r\nContent-Length: ${payload.len()}\r\n\r\n$payload")?
+    std.sys.Net.send(fd, request)?
     let data = std.bytes.Bytes.new()
-    let _ = std.sys.Net.recv_upto(fd, mut data, 512)?
+    while data.len() < 512 && std.sys.Net.recv_upto(fd, mut data, 512)? > 0 {}
     data.to_str() ?? ""
+}
+
+test "private relay access preserves TLS" {
+    assert !dial_config("").allow_private_ips
+    assert !dial_config("true").allow_private_ips
+    assert dial_config("1").allow_private_ips
+    assert !dial_config("1").allow_insecure
+}
+
+test "idle deadline advances only on inbound activity" {
+    assert live(0, 44999999999)
+    assert !live(0, 45000000000)
+    assert live(15000000000, 45000000000)
+}
+
+test "Android confirmation proof" {
+    let key = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+    assert pair_proof(key, "frame") == "ca228fb258fbccda4b4131a786b4597c2a01afab808668e4f935765320e75540"
 }

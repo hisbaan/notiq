@@ -26,3 +26,7 @@ Diagnostics can contain private message text and codes, including notifications 
 - Clipboard cleanup checks a random tag through Shizuku before clearing a copy. If the check is unavailable, Notiq leaves the clipboard alone. Android field filling can also use paste as a fallback.
 - The accessibility service watches focus while a fill offer is active. The fill mode and field detector determine whether to offer a chip or fill automatically.
 - [Desktop sync](../desktop/README.md) excludes test notifications. Android encrypts the numeric code and message timestamp for the paired desktop. Message text, app name and sender stay on the phone. Android Keystore protects the local pairing record.
+
+## Recover desktop sync
+
+Android excludes the encrypted pairing preferences from cloud backup and device transfer. Settings checks the record against the device's Keystore key. If the record cannot be decrypted, sending stops and Settings offers **Unpair**. Remove the pairing on both devices and scan a fresh QR to reconnect.

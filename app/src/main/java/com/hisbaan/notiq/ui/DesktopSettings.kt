@@ -21,6 +21,7 @@ import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
 import com.hisbaan.notiq.NotiqApp
+import com.hisbaan.notiq.Pairing
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -29,7 +30,9 @@ import kotlinx.coroutines.withContext
 fun DesktopSettings() {
     val sync = (LocalContext.current.applicationContext as NotiqApp).desktop
     val scope = rememberCoroutineScope()
-    var paired by remember { mutableStateOf(sync.paired) }
+    val pairing by sync.pairing.collectAsState()
+    LaunchedEffect(sync) { withContext(Dispatchers.IO) { sync.refresh() } }
+    val paired = pairing == Pairing.PAIRED || pairing == Pairing.UNREADABLE
     var scanning by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -39,12 +42,14 @@ fun DesktopSettings() {
         error = !it
     }
     Section("Desktop sync") {
-        Hint(if (paired) "Sharing encrypted numeric codes with your desktop."
+        Hint(if (pairing == Pairing.UNREADABLE) "Cannot open the saved desktop key. Unpair here and on the desktop, then scan a new QR."
+             else if (busy) "Waiting for desktop confirmation…"
+             else if (paired) "Sharing encrypted numeric codes with your desktop."
              else "Only scan a QR from your own notiq pair command. This shares future verification codes.")
         if (scanning) {
             Scanner { text ->
                 scanning = false
-                if (text == null || !text.startsWith("notiq1 ")) error = true
+                if (text == null || !text.startsWith("notiq2 ")) error = true
                 else pending = text
             }
         }
@@ -56,16 +61,15 @@ fun DesktopSettings() {
                 busy = true
                 scope.launch {
                     error = withContext(Dispatchers.IO) { runCatching { sync.pair(qr) }.isFailure }
-                    paired = sync.paired
                     busy = false
                 }
             }) { Text("Share codes with this desktop") }
         }
-        if (error) Hint("Could not pair. Check camera permission, QR expiry and relay connection.")
-        Button(enabled = !busy, onClick = {
+        if (error) Hint("Could not verify pairing. Check camera permission and the relay. If the desktop saved a key, run notiq unpair before retrying.")
+        Button(enabled = !busy && pairing != Pairing.CHECKING, onClick = {
             error = false
             when {
-                paired -> { sync.forget(); paired = false }
+                paired -> scope.launch(Dispatchers.IO) { sync.forget() }
                 pending != null -> pending = null
                 scanning -> scanning = false
                 else -> permission.launch(Manifest.permission.CAMERA)

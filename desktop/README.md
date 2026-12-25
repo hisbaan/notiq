@@ -32,6 +32,8 @@ For automatic startup after pairing, install [com.hisbaan.notiq.plist](macos/com
 
 ## Connect a phone
 
+For a relay resolving to a private LAN or VPN address, set `NOTIQ_ALLOW_PRIVATE_IPS=1` for `pair`, `daemon` and `unpair`. Include the setting in the daemon environment via a systemd user service override or the LaunchAgent's `EnvironmentVariables`. Use a hostname covered by a trusted TLS certificate. The opt-in only changes address filtering.
+
 1. Run `notiq doctor` to check platform services. Use `notiq demo` to try a synthetic code in a simulated terminal field without pairing.
 2. Set up the relay. Run `notiq pair` in a private terminal and enter the relay hostname and reader token. The QR contains credentials and expires in two minutes. Keep the whole QR visible and private.
 3. In Notiq on Android, open **Settings → Desktop sync → Scan desktop QR**. Check the hostname before choosing **Share codes with this desktop**. Confirm that the terminal reports success. If pairing fails on either end, remove the pairing on both devices before retrying.
