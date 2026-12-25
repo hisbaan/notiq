@@ -3,6 +3,8 @@ namespace relay
 struct Server {
     reader: str
     publisher: str = ""
+    proof: str = ""
+    proof_until: u64 = 0
     box: Mailbox = Mailbox { queue: Vec.new() }
 }
 
@@ -55,6 +57,12 @@ needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
         let path = span(buf, h.target)
         let auth = header(buf, h, "authorization")
         if h.chunked || h.content_length > 512 { return respond(fd, "400 Bad Request")? }
+        if path == "/v1/confirmation" && h.method is .Get {
+            if server.publisher.is_empty() || auth != "Bearer ${server.publisher}" { return respond(fd, "403 Forbidden")? }
+            if now() >= server.proof_until { return respond(fd, "204 No Content")? }
+            std.sys.Net.send(fd, "HTTP/1.1 200 OK\r\nCache-Control: no-store\r\nContent-Length: 64\r\nConnection: close\r\n\r\n${server.proof}")?
+            return false
+        }
         if path == "/v1/code" && h.method is .Post {
             if server.publisher.is_empty() || auth != "Bearer ${server.publisher}" { return respond(fd, "403 Forbidden")? }
             while buf.len() < end + h.content_length {
@@ -146,11 +154,19 @@ needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
                     if server.publisher != text {
                         server.box = Mailbox { queue: Vec.new() }
                         server.publisher = text.clone()
+                        server.proof_until = 0
                     }
                     ready = true
                     send_frame(fd, 1, "ready")?
-                } else if text == "ack" && !pending.is_empty() {
-                    let _ = dispatch(mut server.box, "ack $pending", now())
+                } else if !pending.is_empty() {
+                    let fields = text.split(" ")
+                    if text != "ack" && !(fields.len() == 2 && fields[0] == "confirm" && token(fields[1])) { return }
+                    if dispatch(mut server.box, "ack $pending", now()) != "ok" { return }
+                    if text != "ack" {
+                        server.proof = fields[1].clone()
+                        server.proof_until = now() + 120000
+                        send_frame(fd, 1, "confirmed")?
+                    }
                     pending = ""
                 } else { return }
                 deadline = now() + 45000

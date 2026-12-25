@@ -61,7 +61,7 @@ fn fresh(dir: str, frame: str) -> bool needs { std.sys.Fs, std.sys.Clock } fails
 }
 
 fn online(mut agent: Agent, listener: std.os.Fd, dir: str, config: Config)
-needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.sys.Fs, Platform, Crypto }
+needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.sys.Env, std.sys.Fs, Platform, Crypto }
 fails { http.WsConnError, std.sys.IoError } {
     let ws = connect(config)?
     defer http.WsConn.abort(move ws)
@@ -69,17 +69,26 @@ fails { http.WsConnError, std.sys.IoError } {
     pump(mut agent, listener, dir, config, mut ws)?
 }
 
+// Three missed 15-second pings end the session even when TCP never reports a close.
+fn live(last: u64, now: u64) -> bool { now - last < 45000000000 }
+
 fn pump(mut agent: Agent, listener: std.os.Fd, dir: str, config: Config, mut ws: http.WsConn)
 needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, Platform, Crypto }
 fails { http.WsConnError, std.sys.IoError } {
-    while !agent.stop {
+    let last = std.sys.Clock.now()
+    while !agent.stop && live(last, std.sys.Clock.now()) {
         tick(mut agent, listener, true)
         if agent.stop { break }
-        let frame = try { receive(mut ws, std.sys.Clock.now() + 75000000)? } catch {
+        let event = try { ws.next_event(std.sys.Clock.now() + 75000000)? } catch {
             http.WsConnError.Transport(.Timeout {}) => continue
             http.WsConnError.Protocol(_) | http.WsConnError.Transport(_) => return
         }
-        if frame.is_empty() { return }
+        last = std.sys.Clock.now()
+        let frame = match event {
+            .Some(.Message(.Text(value))) => value.clone()
+            .None | .Some(.Closed(_)) => return
+            _ => continue
+        }
         let message = open_frame(config.key, frame)
         if message.starts_with("receive ") && fresh(dir, frame)? {
             let result = handle(mut agent.session, message, wall_ms())

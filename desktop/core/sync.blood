@@ -34,10 +34,14 @@ needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { http.
     ""
 }
 
+fn dial_config(opt_in: str) -> http.WsDialConfig {
+    http.WsDialConfig { allow_private_ips: opt_in == "1" }
+}
+
 fn connect(config: Config) -> http.WsConn
-needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
+needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.sys.Env }
 fails { http.WsConnError } {
-    http.WsConn.connect("wss://${config.host}/v1/receive", [("Authorization", "Bearer ${config.reader}")], .None, http.WsDialConfig {})?
+    http.WsConn.connect("wss://${config.host}/v1/receive", [("Authorization", "Bearer ${config.reader}")], .None, dial_config(std.sys.Env.var("NOTIQ_ALLOW_PRIVATE_IPS") ?? ""))?
 }
 
 fn register(mut ws: http.WsConn, publisher: str) -> bool
@@ -46,11 +50,20 @@ needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { http.
     receive(mut ws, deadline())? == "ready"
 }
 
+fn pair_proof(key: str, frame: str) -> str {
+    let secret: [u8; 32] = [0; 32]
+    if (std.enc.base64_decode_into(key, .UrlNoPad, mut secret) ?? 0) != 32 { return "" }
+    let mac: [u8; 32] = [0; 32]
+    let input = "notiq2 confirm $frame"
+    std.crypto.hmac_sha256_into(secret, std.bytes.of_str(input).view_of(), mut mac)
+    std.enc.hex_32(mac)
+}
+
 fn pair(mut ws: http.WsConn, config: Config) -> bool
 needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process, Crypto, Platform }
 fails { http.WsConnError, std.sys.IoError } {
     let expires = wall_ms() + 120000
-    let qr = pipe_to("qrencode", ["-t", "UTF8"], "notiq1 ${config.host} ${config.publisher} ${config.key} $expires")
+    let qr = pipe_to("qrencode", ["-t", "UTF8"], "notiq2 ${config.host} ${config.publisher} ${config.key} $expires")
     if qr.is_empty() { return false }
     std.sys.Stdio.write_out("\x1b[?1049hConfirm ${config.host} on your phone. QR expires in two minutes.\n$qr")?
     defer { std.sys.Stdio.write_out("\x1b[?1049l") ?? () }
@@ -61,9 +74,10 @@ fails { http.WsConnError, std.sys.IoError } {
         let message = open_frame(config.key, frame)
         let parts = message.split(" ")
         if parts.len() == 2 && parts[0] == "pair" && parts[1].len() == 43 && wall_ms() < expires {
-            let saved = Platform.store_secret("${config.host} ${config.reader} ${config.publisher} ${parts[1]}")
-            if saved { ws.send_text("ack", deadline())? }
-            return saved
+            let proof = pair_proof(parts[1], frame)
+            if proof.is_empty() || !Platform.store_secret("${config.host} ${config.reader} ${config.publisher} ${parts[1]}") { return false }
+            ws.send_text("confirm $proof", deadline())?
+            return receive(mut ws, deadline())? == "confirmed"
         }
         ws.send_text("ack", deadline())?
     }

@@ -3,6 +3,9 @@ package com.hisbaan.notiq
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Test
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertNull
 import java.io.File
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
@@ -20,5 +23,30 @@ class DesktopSyncTest {
 
     @Test fun independentEventsUseFreshNonces() {
         assertNotEquals(seal(key, event), seal(key, event))
+    }
+
+    @Test fun confirmationAuthenticatesTheExactPairingFrame() {
+        val secret = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        val expected = pairProof(secret, "frame")
+        assertEquals("ca228fb258fbccda4b4131a786b4597c2a01afab808668e4f935765320e75540", expected)
+        var polls = 0
+        runBlocking { awaitConfirmation(expected, Long.MAX_VALUE) { if (++polls == 1) null else expected } }
+        assertEquals(2, polls)
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking { awaitConfirmation(expected, Long.MAX_VALUE) { pairProof(secret, "other") } }
+        }
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking { awaitConfirmation(expected, 0) { expected } }
+        }
+    }
+
+    @Test fun restoredPairingRequiresItsOriginalUsableKey() {
+        val fields = listOf("relay.example", "a".repeat(64), "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8")
+        val record = seal(key, fields.joinToString(" "))
+        assertEquals(fields, readPairing(record) { key })
+        assertNull(readPairing(record) { null })
+        assertNull(readPairing(record) { SecretKeySpec(ByteArray(32), "AES") })
+        assertNull(readPairing(record) { throw java.security.UnrecoverableKeyException() })
+        assertNull(readPairing("malformed") { key })
     }
 }
