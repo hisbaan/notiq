@@ -124,3 +124,34 @@ jobs:
         run: |
           sha256sum -- *.apk *.tar.gz > SHA256SUMS
           gh release upload "$TAG" ./*.apk ./*.tar.gz SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
+
+  homebrew:
+    needs: [version, desktop, upload]
+    if: |
+      !cancelled() && needs.desktop.result == 'success' &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+        (inputs.target == 'macos' || inputs.target == 'all')) ||
+       (github.event_name == 'release' && !github.event.release.prerelease &&
+        needs.upload.result == 'success'))
+    concurrency: notiq-homebrew
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: hisbaan/homebrew-tap
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          path: tap
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos
+          path: dist
+      - name: Publish macOS package to Homebrew
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: bash .github/publish-homebrew.sh

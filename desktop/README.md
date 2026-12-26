@@ -8,11 +8,13 @@ Use the archive for your platform or run `make package/desktop` from the reposit
 
 ### Hyprland on Linux x86-64
 
-Install the binary at `~/.local/bin/notiq` and add that directory to your PATH. Run it inside the graphical session with an unlocked Secret Service collection, a notification server and the AT-SPI accessibility bus.
+With Nix, run `nix run github:hisbaan/notiq/main -- doctor` or install with `nix profile install github:hisbaan/notiq/main`. Replace `main` with a release tag containing the package to pin a release. The flake builds from source and supplies the helper commands except `hyprctl`, which comes from your Hyprland session. The package includes a user unit under `lib/systemd/user/notiq.service` with the executable path already set.
+
+For an archive installation, install the binary at `~/.local/bin/notiq` and add that directory to your PATH. Run it inside the graphical session with an unlocked Secret Service collection, a notification server and the AT-SPI accessibility bus.
 
 The desktop uses OpenSSL 3, GTK 3, gtk-layer-shell, AT-SPI and the commands `hyprctl`, `loginctl`, `pgrep`, `notify-send`, `secret-tool` and `qrencode`. Source builds need the corresponding development libraries. On NixOS, `nix develop .#desktop` supplies the build libraries and helper tools. Enable `services.gnome.at-spi2-core.enable` and restart the graphical session if the accessibility bus is unavailable.
 
-For automatic startup after pairing, install [notiq.service](linux/notiq.service) under `~/.config/systemd/user/`. Import `WAYLAND_DISPLAY`, `HYPRLAND_INSTANCE_SIGNATURE` and `XDG_SESSION_ID` into the systemd user environment from Hyprland. Ensure the service can find the helper commands, then run `systemctl --user enable --now notiq.service`.
+For automatic startup after pairing, use the packaged Nix unit or install [notiq.service](linux/notiq.service) under `~/.config/systemd/user/`. Import `WAYLAND_DISPLAY`, `HYPRLAND_INSTANCE_SIGNATURE` and `XDG_SESSION_ID` into the systemd user environment from Hyprland. Ensure the service can find the helper commands, then run `systemctl --user enable --now notiq.service`.
 
 Use this binding to approve a fill from the keyboard. The same field checks apply to both the shortcut and the button.
 
@@ -24,11 +26,19 @@ The foreground PID must match the accessible field's process. Browser subprocess
 
 ### macOS on Apple Silicon
 
-Install `qrencode` with Homebrew. Source builds also require Xcode Command Line Tools and Homebrew `openssl@3`. The archive bundles libcrypto.
+Choose one Homebrew channel. Both install `Notiq.app`, the `notiq` command and `qrencode`. Uninstall the current cask before switching channels.
 
-Place `Notiq.app` in `/Applications`. Use `/Applications/Notiq.app/Contents/MacOS/notiq` for the commands below. Grant Accessibility and notification access to the agent. Ad-hoc signing can require renewed consent after upgrades.
+```sh
+brew install --cask hisbaan/tap/notiq
+# Or install the latest manually published build
+brew install --cask hisbaan/tap/notiq@canary
+```
 
-For automatic startup after pairing, install [com.hisbaan.notiq.plist](macos/com.hisbaan.notiq.plist) in `~/Library/LaunchAgents/` and load it in the graphical login session.
+For an archive installation, install `qrencode` with Homebrew. Source builds also require Xcode Command Line Tools and Homebrew `openssl@3`. The archive bundles libcrypto.
+
+If installing manually, place `Notiq.app` in `/Applications`. Use `/Applications/Notiq.app/Contents/MacOS/notiq` for the commands below. Grant Accessibility and notification access to the agent. Ad-hoc signing can require renewed consent after upgrades.
+
+For automatic startup after pairing, install [com.hisbaan.notiq.plist](https://raw.githubusercontent.com/hisbaan/notiq/main/desktop/macos/com.hisbaan.notiq.plist) in `~/Library/LaunchAgents/` and load it in the graphical login session.
 
 ## Connect a phone
 

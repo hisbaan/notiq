@@ -25,6 +25,10 @@ Run **Notiq packages** from Actions on any branch or tag to download Android, Li
 
 Publish a GitHub release such as `v0.1.0` to build and attach the signed APK, both desktop archives and `SHA256SUMS`. A tag push alone does not publish. Rerunning replaces the corresponding assets. The tag without its leading v supplies the Android version name. The packages workflow run number supplies the version code.
 
+Manual runs on `main` with target `macos` or `all` also publish the Apple Silicon archive to the rolling `canary` prerelease and update `hisbaan/tap/notiq@canary`. The cask version uses the workflow run number and attempt. The filename identifies the source commit. Other manual runs only produce Actions artifacts. Pushing to `main` does not run the packaging workflow.
+
+Published releases update `hisbaan/tap/notiq` after the assets upload succeeds. Prereleases leave the stable cask alone. Both channels require a `HOMEBREW_TAP_TOKEN` Actions secret in Notiq with Contents read and write access to `hisbaan/homebrew-tap` only. The workflow creates each cask on first publication and replaces its definition on subsequent updates.
+
 The release workflow reads these repository secrets for Android signing. Keep a backup of the signing key for updates.
 
 - `NOTIQ_KEYSTORE_BASE64` contains the base64-encoded release keystore.
