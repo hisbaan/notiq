@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: Build artifacts only, or select canary to publish Android and Linux from main
+        description: Build artifacts only, or select canary to publish Android, Linux and macOS from main
         type: choice
         options: [all, android, linux, macos, canary]
         default: all
@@ -43,7 +43,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: ${{ fromJSON((inputs.target == 'linux' || inputs.target == 'canary') && '["linux"]' || inputs.target == 'macos' && '["macos"]' || '["linux","macos"]') }}
+        platform: ${{ fromJSON(inputs.target == 'linux' && '["linux"]' || inputs.target == 'macos' && '["macos"]' || '["linux","macos"]') }}
     runs-on: ${{ matrix.platform == 'macos' && 'macos-latest' || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@v4
