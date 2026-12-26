@@ -102,16 +102,14 @@ fn setup(mut ui: Surface) needs { Native } {
 }
 
 fn dismiss(mut ui: Surface) needs { Native } {
-    if ui.panel != 0 { set(ui.panel, c"orderOut:", 0); set(ui.button, c"setState:", 0) }
-    if ui.field != 0 { Native.release(ui.field); ui.field = 0 }
+    if ui.field == 0 { return }
+    set(ui.panel, c"orderOut:", 0)
+    set(ui.button, c"setState:", 0)
+    Native.release(ui.field)
+    ui.field = 0
 }
 
-fn platform(mut ui: Surface, mut session: desktop.Session, activate: bool) -> bool needs { Native, std.sys.Clock } {
-    if !desktop.pending(session) { dismiss(mut ui); return false }
-    let pool = msg(Native.class_named(c"NSAutoreleasePool"), c"new")
-    defer { let _ = msg(pool, c"drain") }
-    if Native.trusted() == 0 || locked() { dismiss(mut ui); desktop.clear_offer(mut session); return false }
-    if ui.app == 0 { setup(mut ui) }
+fn pump_events(ui: Surface) needs { Native } {
     let mode = cf(c"kCFRunLoopDefaultMode")
     defer Native.release(mode)
     for i in 0..32 {
@@ -119,6 +117,25 @@ fn platform(mut ui: Surface, mut session: desktop.Session, activate: bool) -> bo
         if event == 0 { break }
         set(ui.app, c"sendEvent:", event)
     }
+}
+
+fn platform(mut ui: Surface, mut session: desktop.Session, activate: bool) -> bool needs { Native, std.sys.Clock } {
+    let pending = desktop.pending(session)
+    if !pending && ui.app == 0 { return false }
+    let pool = msg(Native.class_named(c"NSAutoreleasePool"), c"new")
+    defer { let _ = msg(pool, c"drain") }
+    let eligible = pending && Native.trusted() != 0 && !locked()
+    if !eligible {
+        dismiss(mut ui)
+        if pending { desktop.clear_offer(mut session) }
+        if ui.app == 0 { return false }
+    }
+    if ui.app == 0 { setup(mut ui) }
+    // The daemon owns the AppKit loop. Keep servicing it after an offer ends
+    // and commit window changes even on the early returns below.
+    defer { let _ = msg(ui.app, c"updateWindows") }
+    pump_events(ui)
+    if !eligible { return false }
     let system = Native.system()
     defer Native.release(system)
     let obj = attr(system, c"AXFocusedUIElement")
