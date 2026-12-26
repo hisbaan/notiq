@@ -15,11 +15,49 @@ struct Agent {
     previous: u64 = 0
 }
 
+fn fill_failure(status: str, online: bool, still_pending: bool) -> str {
+    if status == "paused" { return "Paused. Run notiq resume" }
+    if status == "pending" {
+        if still_pending { return "Code pending. Focus an empty verification field and retry" }
+        return "Could not fill. Check Accessibility and request a new code"
+    }
+    if status.starts_with("idle (") { return status.clone() }
+    if !online { return "No active offer. Relay disconnected" }
+    "No active offer"
+}
+
+test "fill distinguishes an unavailable field from missing delivery" {
+    assert fill_failure("pending", true, true).starts_with("Code pending")
+    assert fill_failure("pending", true, false).starts_with("Could not fill")
+    assert fill_failure("paused", true, false).contains("resume")
+    assert fill_failure("idle", false, false).contains("disconnected")
+    assert fill_failure("idle", true, false) == "No active offer"
+}
+
+// Check for a suspension before accepting a newly delivered code. A gap
+// preceding delivery must not invalidate the new offer on the next tick.
+fn check_activity(mut agent: Agent, now: u64) {
+    if pending(agent.session) && (now < agent.previous || now - agent.previous > 3000) {
+        discard(mut agent.session, "daemon interrupted or clock changed")
+    }
+    agent.previous = now
+}
+
+test "an interruption clears old offers but preserves subsequent deliveries" {
+    let agent = Agent {}
+    check_activity(mut agent, 10000)
+    assert handle(mut agent.session, "receive 10000 1234", 10000) == "notify"
+    check_activity(mut agent, 15000)
+    assert !pending(agent.session)
+    assert handle(mut agent.session, "receive 15000 5678", 15000) == "notify"
+    check_activity(mut agent, 15075)
+    assert pending(agent.session)
+}
+
 fn tick(mut agent: Agent, listener: std.os.Fd, online: bool)
 needs { std.sys.Net, std.sys.Clock, Platform } {
     let now = wall_ms()
-    if now < agent.previous || now - agent.previous > 3000 { clear_offer(mut agent.session) }
-    agent.previous = now
+    check_activity(mut agent, now)
     let status = handle(mut agent.session, "status", now)
     let fd = try { std.sys.Net.accept_nonblocking(listener)? } catch {
         std.sys.IoError { .. } => { let _ = Platform.poll(mut agent.session, false); return }
@@ -34,7 +72,8 @@ needs { std.sys.Net, std.sys.Clock, Platform } {
     let result = if name == "status" {
         if online { "online $status" } else { "offline $status" }
     } else if name == "fill" {
-        if Platform.poll(mut agent.session, true) { "filled" } else { "No active offer" }
+        if Platform.poll(mut agent.session, true) { "filled" }
+        else { fill_failure(status, online, pending(agent.session)) }
     } else if name == "pause" || name == "resume" || name == "unpair" {
         agent.stop = name == "unpair"
         handle(mut agent.session, if agent.stop { "pause" } else { name.clone() }, now)
@@ -91,7 +130,9 @@ fails { http.WsConnError, std.sys.IoError } {
         }
         let message = open_frame(config.key, frame)
         if message.starts_with("receive ") && fresh(dir, frame)? {
-            let result = handle(mut agent.session, message, wall_ms())
+            let now = wall_ms()
+            check_activity(mut agent, now)
+            let result = handle(mut agent.session, message, now)
             if result == "notify" { let _ = Platform.notify(false) }
         }
         ws.send_text("ack", deadline())?
@@ -109,7 +150,7 @@ fails { std.sys.IoError } {
         if cmd != "unpair" {
             if reply.is_empty() { std.sys.Stdio.eprintln("Daemon is not running"); return false }
             std.sys.Stdio.write_out("$reply\n")?
-            return reply != "No active offer"
+            return cmd != "fill" || reply == "filled"
         }
     }
     std.sys.Fs.make_dir_all(dir)?

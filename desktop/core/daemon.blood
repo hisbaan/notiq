@@ -4,6 +4,12 @@ pub struct Session {
     offer: Offer = Offer { digits: "", target: "", received_ms: 0 }
     paused: bool = false
     blocked_until: u64 = 0
+    idle_reason: str = ""
+}
+
+pub fn discard(mut session: Session, reason: str) {
+    session.idle_reason = reason.clone()
+    clear_offer(mut session)
 }
 
 pub fn clear_offer(mut session: Session) {
@@ -12,11 +18,11 @@ pub fn clear_offer(mut session: Session) {
 }
 
 fn handle(mut session: Session, line: str, now: u64) -> str {
-    if now < session.offer.received_ms || now - session.offer.received_ms >= 120000 {
-        clear_offer(mut session)
+    if pending(session) && (now < session.offer.received_ms || now - session.offer.received_ms >= 120000) {
+        discard(mut session, "code expired or clock changed")
     }
     if line == "pause" || line == "resume" || line == "reset" {
-        clear_offer(mut session)
+        discard(mut session, "")
         if line != "reset" { session.paused = line == "pause" }
         return "ok"
     }
@@ -26,17 +32,30 @@ fn handle(mut session: Session, line: str, now: u64) -> str {
         let at = try { std.num.parse_u64(fields[1])? } catch {
             std.Malformed { .. } => 0, std.Overflow { .. } => 0
         }
-        if at > now || now - at >= 120000 || fields[2].len() < 4 || fields[2].len() > 10 { return "invalid" }
+        if at > now || now - at >= 120000 {
+            if !pending(session) {
+                session.idle_reason = if at > now { "code timestamp ahead of desktop clock" } else { "code arrived expired" }
+            }
+            return "invalid"
+        }
+        if fields[2].len() < 4 || fields[2].len() > 10 { return "invalid" }
         for c in fields[2].chars() { if c < 48 || c > 57 { return "invalid" } }
         if !session.offer.digits.is_empty() || now < session.blocked_until {
             clear_offer(mut session)
             session.blocked_until = now + 120000
             return "ambiguous"
         }
+        session.idle_reason = ""
         session.offer = Offer { digits: fields[2].clone(), received_ms: at, target: "" }
         return "notify"
     }
-    if session.offer.digits.is_empty() { return "idle" }
+    if session.offer.digits.is_empty() {
+        if line == "status" {
+            if now < session.blocked_until { return "idle (multiple codes, wait two minutes)" }
+            if !session.idle_reason.is_empty() { return "idle (${session.idle_reason})" }
+        }
+        return "idle"
+    }
     if line == "blur" { session.offer.target = "" }
     if fields.len() == 2 && fields[0] == "focus" { session.offer.target = fields[1].clone() }
     if fields.len() == 2 && fields[0] == "fill" {
@@ -66,4 +85,18 @@ pub fn demo_session() -> Session needs { std.sys.Clock } {
     let offer = synthetic()
     offer.received_ms = wall_ms()
     Session { offer }
+}
+
+test "status explains discarded codes without revealing the digits" {
+    let session = Session {}
+    assert handle(mut session, "receive 200001 1234", 200000) == "invalid"
+    assert handle(mut session, "status", 200001) == "idle (code timestamp ahead of desktop clock)"
+    assert handle(mut session, "receive 200001 1234", 200002) == "notify"
+    discard(mut session, "daemon Accessibility denied")
+    assert handle(mut session, "status", 200003) == "idle (daemon Accessibility denied)"
+    assert handle(mut session, "receive 200004 5678", 200004) == "notify"
+    assert handle(mut session, "status", 200005) == "pending"
+    assert handle(mut session, "receive 200006 4321", 200006) == "ambiguous"
+    assert handle(mut session, "status", 200007).contains("multiple codes")
+    assert handle(mut session, "status", 320006) == "idle"
 }

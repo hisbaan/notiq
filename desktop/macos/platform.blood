@@ -124,10 +124,11 @@ fn platform(mut ui: Surface, mut session: desktop.Session, activate: bool) -> bo
     if !pending && ui.app == 0 { return false }
     let pool = msg(Native.class_named(c"NSAutoreleasePool"), c"new")
     defer { let _ = msg(pool, c"drain") }
-    let eligible = pending && Native.trusted() != 0 && !locked()
+    let trusted = pending && Native.trusted() != 0
+    let eligible = trusted && !locked()
     if !eligible {
         dismiss(mut ui)
-        if pending { desktop.clear_offer(mut session) }
+        if pending { desktop.discard(mut session, if trusted { "session locked or unavailable" } else { "daemon Accessibility denied" }) }
         if ui.app == 0 { return false }
     }
     if ui.app == 0 { setup(mut ui) }
