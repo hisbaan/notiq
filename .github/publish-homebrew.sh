@@ -10,7 +10,8 @@ release=$TAG
 if [[ $GITHUB_EVENT_NAME == workflow_dispatch ]]; then
   cask=notiq@canary
   conflict=notiq
-  version="$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"
+  version=${TAG#canary-}
+  version=${version%%-*}
   release=canary
   if [[ -f tap/Casks/$cask.rb ]]; then
     previous=$(awk -F'"' '/^  version / {print $2}' "tap/Casks/$cask.rb")
@@ -19,14 +20,6 @@ if [[ $GITHUB_EVENT_NAME == workflow_dispatch ]]; then
       exit 0
     fi
   fi
-  mv "$archive" "dist/notiq-$version-$TAG-aarch64-darwin.tar.gz"
-  archive="dist/notiq-$version-$TAG-aarch64-darwin.tar.gz"
-  if ! gh release view canary --repo "$GITHUB_REPOSITORY" >/dev/null; then
-    gh release create canary --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-      --prerelease --latest=false --title "macOS canary" \
-      --notes "Manual macOS builds. The filename includes the build number and source commit."
-  fi
-  gh release upload canary "$archive" --repo "$GITHUB_REPOSITORY"
 fi
 
 checksum=$(sha256sum "$archive" | cut -d' ' -f1)

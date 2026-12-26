@@ -21,11 +21,11 @@ Android needs JDK 17 and the SDK platform and build tools specified in [the app 
 
 ## Actions and releases
 
-Run **Notiq packages** from Actions on any branch or tag to download Android, Linux, macOS or all three. Manual APKs use a temporary runner debug key. They may require uninstalling a differently signed copy, which deletes its data.
+Run **Notiq packages** from Actions on any branch or tag. The `android`, `linux`, `macos` and `all` targets only create downloadable Actions artifacts. These APKs use a temporary runner debug key. They may require uninstalling a differently signed copy, which deletes its data.
 
 Publish a GitHub release such as `v0.1.0` to build and attach the signed APK, both desktop archives and `SHA256SUMS`. A tag push alone does not publish. Rerunning replaces the corresponding assets. The tag without its leading v supplies the Android version name. The packages workflow run number supplies the version code.
 
-Manual runs on `main` with target `macos` or `all` also publish the Apple Silicon archive to the rolling `canary` prerelease and update `hisbaan/tap/notiq@canary`. The cask version uses the workflow run number and attempt. The filename identifies the source commit. Other manual runs only produce Actions artifacts. Pushing to `main` does not run the packaging workflow.
+To publish a canary, run **Notiq packages** on `main` with target `canary`. Once all builds succeed, the workflow attaches a release-signed Android APK, Linux x86-64 and Apple Silicon archives, and matching SHA256 checksums to the [rolling canary prerelease](https://github.com/hisbaan/notiq/releases/tag/canary). Each set of files includes the run number, attempt and short commit SHA in its filenames. Homebrew then updates `hisbaan/tap/notiq@canary` to that build. The relay image has a separate **Publish Docker image** workflow. Pushing to `main` does not run the packaging workflow.
 
 Published releases update `hisbaan/tap/notiq` after the assets upload succeeds. Prereleases leave the stable cask alone. Both channels require a `HOMEBREW_TAP_TOKEN` Actions secret in Notiq with Contents read and write access to `hisbaan/homebrew-tap` only. The workflow creates each cask on first publication and replaces its definition on subsequent updates.
 

@@ -5,9 +5,9 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: Package to build (use Publish Docker image for the relay)
+        description: Build artifacts only, or select canary to publish all packages from main
         type: choice
-        options: [all, android, linux, macos]
+        options: [all, android, linux, macos, canary]
         default: all
 
 permissions:
@@ -21,11 +21,18 @@ jobs:
     steps:
       - id: name
         env:
+          TARGET: ${{ inputs.target }}
           RELEASE: ${{ github.event.release.tag_name }}
         run: |
           if [[ "$GITHUB_EVENT_NAME" == release ]]; then
             [[ "$RELEASE" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]] || exit 1
             echo "tag=$RELEASE" >> "$GITHUB_OUTPUT"
+          elif [[ "$TARGET" == canary ]]; then
+            if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+              echo "::error::Publish canaries from main only"
+              exit 1
+            fi
+            echo "tag=canary-$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT-${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
           else
             echo "tag=${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
           fi
@@ -70,7 +77,7 @@ jobs:
 
   android:
     needs: version
-    if: github.event_name == 'release' || inputs.target == 'all' || inputs.target == 'android'
+    if: github.event_name == 'release' || inputs.target == 'all' || inputs.target == 'android' || inputs.target == 'canary'
     runs-on: ubuntu-latest
     env:
       TAG: ${{ needs.version.outputs.tag }}
@@ -83,12 +90,12 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: 'platform-tools platforms;android-37.0 build-tools;37.0.0'
-      - if: github.event_name == 'workflow_dispatch'
+      - if: github.event_name == 'workflow_dispatch' && inputs.target != 'canary'
         run: |
           make build/android
           mkdir -p dist
           cp app/build/outputs/apk/debug/app-debug.apk "dist/notiq-$TAG-debug.apk"
-      - if: github.event_name == 'release'
+      - if: github.event_name == 'release' || inputs.target == 'canary'
         name: Sign release APK
         env:
           KEYSTORE_BASE64: ${{ secrets.NOTIQ_KEYSTORE_BASE64 }}
@@ -107,51 +114,33 @@ jobs:
           path: dist/*.apk
           if-no-files-found: error
 
-  upload:
-    if: github.event_name == 'release'
-    needs: [desktop, android]
+  publish:
+    if: github.event_name == 'release' || inputs.target == 'canary'
+    needs: [version, desktop, android]
+    concurrency: notiq-publish-${{ inputs.target || github.event.release.tag_name }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          merge-multiple: true
-      - name: Attach packages and checksums
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name }}
-        run: |
-          sha256sum -- *.apk *.tar.gz > SHA256SUMS
-          gh release upload "$TAG" ./*.apk ./*.tar.gz SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
-
-  homebrew:
-    needs: [version, desktop, upload]
-    if: |
-      !cancelled() && needs.desktop.result == 'success' &&
-      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
-        (inputs.target == 'macos' || inputs.target == 'all')) ||
-       (github.event_name == 'release' && !github.event.release.prerelease &&
-        needs.upload.result == 'success'))
-    concurrency: notiq-homebrew
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
+    env:
+      TAG: ${{ needs.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Attach packages and checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/publish-packages.sh
       - uses: actions/checkout@v4
+        if: "!github.event.release.prerelease"
         with:
           repository: hisbaan/homebrew-tap
           token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           path: tap
-      - uses: actions/download-artifact@v4
-        with:
-          name: macos
-          path: dist
-      - name: Publish macOS package to Homebrew
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.version.outputs.tag }}
+      - name: Update Homebrew cask
+        if: "!github.event.release.prerelease"
         run: bash .github/publish-homebrew.sh
