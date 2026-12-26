@@ -1,0 +1,6 @@
+services:
+  relay:
+    image: ghcr.io/hisbaan/notiq:canary
+    restart: unless-stopped
+    ports:
+      - 8711:8711
