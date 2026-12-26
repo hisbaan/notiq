@@ -144,3 +144,8 @@ jobs:
       - name: Update Homebrew cask
         if: "!github.event.release.prerelease"
         run: bash .github/publish-homebrew.sh
+      - name: Remove older canary release assets
+        if: inputs.target == 'canary'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/prune-canary.sh
