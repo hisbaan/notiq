@@ -2,6 +2,8 @@ namespace macos
 
 pub fn main() fails { std.sys.IoError } {
     provide { std.sys.Host, Native, desktop.Runtime, Local } {
+        let args = std.os.args()
+        if args.len() == 1 && args[0] == "daemon" { Native.start_notifications() }
         desktop.cli()?
     }
 }

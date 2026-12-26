@@ -6,6 +6,9 @@ struct Point { x: f64, y: f64 }
 struct Rect { x: f64, y: f64, w: f64, h: f64 }
 
 extern service Native {
+    fn start_notifications() = "notiq_notifications_start"
+    fn notification_status() -> i32 = "notiq_notifications_status"
+    fn send_notification(demo: u8) -> i32 = "notiq_notifications_send"
     fn trusted() -> u8 = "AXIsProcessTrusted"
     fn system() -> u64 = "AXUIElementCreateSystemWide"
     fn attr(element: u64, key: u64, mut value: u64) -> i32 = "AXUIElementCopyAttributeValue"
@@ -186,24 +189,20 @@ layer Local: desktop.Platform needs { Native, std.sys.Clock, std.sys.Stdio } {
     fn doctor() -> bool fails { std.sys.IoError } {
         let trusted = Native.trusted() != 0
         desktop.report("Accessibility", trusted)?
+        let status = match Native.notification_status() {
+            0 => "unavailable outside Notiq.app"
+            1 => "permission not requested yet (run notiq demo)"
+            2 => "denied (enable in System Settings > Notifications > Notiq)"
+            3 => "alerts disabled (check System Settings > Notifications > Notiq)"
+            4 => "alerts enabled"
+            _ => "settings query timed out"
+        }
+        std.sys.Stdio.write_out("Notifications  $status\n")?
         trusted
     }
 
     fn notify(demo: bool) -> bool {
-        let pool = msg(Native.class_named(c"NSAutoreleasePool"), c"new")
-        defer { let _ = msg(pool, c"drain") }
-        let center = msg(Native.class_named(c"NSUserNotificationCenter"), c"defaultUserNotificationCenter")
-        if center == 0 { return false }
-        let note = msg(Native.class_named(c"NSUserNotification"), c"new")
-        defer { let _ = msg(note, c"release") }
-        let title = cf(c"Notiq")
-        let message = if demo { cf(c"Test verification code available") } else { cf(c"Verification code available") }
-        set(note, c"setTitle:", title)
-        set(note, c"setInformativeText:", message)
-        Native.release(title)
-        Native.release(message)
-        set(center, c"deliverNotification:", note)
-        true
+        Native.send_notification(if demo { 1 } else { 0 }) == 1
     }
 
     fn load_secret() -> str { keychain(false) }

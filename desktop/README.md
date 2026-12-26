@@ -36,7 +36,11 @@ brew install --cask hisbaan/tap/notiq@canary
 
 For an archive installation, install `qrencode` with Homebrew. Source builds also require Xcode Command Line Tools and Homebrew `openssl@3`. The archive bundles libcrypto.
 
-If installing manually, place `Notiq.app` in `/Applications`. Use `/Applications/Notiq.app/Contents/MacOS/notiq` for the commands below. Grant Accessibility and notification access to the agent. Ad-hoc signing can require renewed consent after upgrades.
+If installing manually, place `Notiq.app` in `/Applications`. Use `/Applications/Notiq.app/Contents/MacOS/notiq` for the commands below. Grant Accessibility access to the agent. Ad-hoc signing can require renewed consent after upgrades.
+
+Run `notiq demo` from the installed app to request notification permission and send a test alert without a phone. The daemon also requests permission at startup. A successful request means macOS accepted it for delivery. To check permission without prompting, run `notiq doctor`. If alerts are disabled, open **System Settings → Notifications → Notiq** and enable notifications with banners or alerts. Check Focus if alerts are enabled but silent. Filling still works without notifications.
+
+For development, run `make package/desktop` and use `build/Notiq.app/Contents/MacOS/notiq demo` to test notifications. The standalone binary lacks the app bundle identity required by Notification Center.
 
 For automatic startup after pairing, install [com.hisbaan.notiq.plist](https://raw.githubusercontent.com/hisbaan/notiq/main/desktop/macos/com.hisbaan.notiq.plist) in `~/Library/LaunchAgents/` and load it in the graphical login session.
 

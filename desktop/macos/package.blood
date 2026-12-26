@@ -4,7 +4,12 @@ Package {
     entry: "macos.main"
     deps: [Dep { name: "desktop", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Env] }]
     ffi: Ffi {
-        symbols: ["AX*", "Sec*", "CF*", "objc_*", "sel_*", "CG*", "memcpy"]
-        macos: Link { libs: ["objc"], frameworks: ["AppKit", "ApplicationServices", "Security", "CoreFoundation"] }
+        symbols: ["AX*", "Sec*", "CF*", "objc_*", "sel_*", "CG*", "memcpy", "notiq_notifications_*"]
+        macos: Link {
+            c_sources: ["notifications.m"]
+            c_flags: ["-fobjc-arc"]
+            libs: ["objc"]
+            frameworks: ["AppKit", "ApplicationServices", "Security", "CoreFoundation", "UserNotifications"]
+        }
     }
 }
