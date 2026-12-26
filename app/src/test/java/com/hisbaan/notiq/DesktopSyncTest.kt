@@ -15,6 +15,13 @@ class DesktopSyncTest {
     private val key = SecretKeySpec(ByteArray(32) { it.toByte() }, "AES")
     private val event = "receive 1700000000000 012345"
 
+    @Test fun onlyNumberedPairingsReceiveCodes() {
+        val prefs = mutableMapOf<String, Any>("pair" to "obsolete", "pair-1" to "first", "pair-2" to "second", "next" to 3L)
+        assertEquals(mapOf("pair-1" to "first", "pair-2" to "second"), pairingRecords(prefs))
+        prefs.remove("pair-1")
+        assertEquals(mapOf("pair-2" to "second"), pairingRecords(prefs))
+    }
+
     @Test fun matchesDesktopWireFixture() {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(128, ByteArray(12) { it.toByte() }))

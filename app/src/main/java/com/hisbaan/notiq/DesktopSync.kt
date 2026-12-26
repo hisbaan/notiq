@@ -22,7 +22,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-private const val ALIAS = "notiq-desktop-v1"
 private fun ByteArray.encode() = Base64.getUrlEncoder().withoutPadding().encodeToString(this)
 private fun String.decode() = Base64.getUrlDecoder().decode(this)
 
@@ -69,33 +68,41 @@ internal fun readPairing(record: String, loadKey: () -> Key?): List<String>? {
     }
 }
 
-enum class Pairing { CHECKING, NONE, PAIRED, UNREADABLE }
+data class PairedDesktop(val id: String, val host: String?) {
+    val number get() = id.removePrefix("pair-")
+}
+
+internal fun pairingRecords(values: Map<String, *>): Map<String, String> =
+    values.mapNotNull { (id, value) ->
+        if (id.startsWith("pair-") && value is String) id to value else null
+    }.toMap()
+
+private fun alias(id: String) = "notiq-desktop-v1-$id"
 
 class DesktopSync(private val app: NotiqApp) {
     private val prefs = app.getSharedPreferences("desktop", 0)
-    private val state = MutableStateFlow(Pairing.CHECKING)
+    private val state = MutableStateFlow<List<PairedDesktop>?>(null)
     val pairing = state.asStateFlow()
     private val store by lazy { KeyStore.getInstance("AndroidKeyStore").apply { load(null) } }
 
     @Synchronized
     fun refresh() {
-        val record = prefs.getString("pair", null)
-        if (record == null) state.value = Pairing.NONE else restore(record)
+        state.value = pairingRecords(prefs.all).toSortedMap().map { (id, record) ->
+            PairedDesktop(id, restore(id, record)?.first())
+        }
     }
 
     @Synchronized
-    private fun restore(record: String): List<String>? {
-        if (prefs.getString("pair", null) != record) return null
-        val fields = readPairing(record) { store.getKey(ALIAS, null) }
-        state.value = if (fields == null) Pairing.UNREADABLE else Pairing.PAIRED
-        return fields
+    private fun restore(id: String, record: String): List<String>? {
+        if (prefs.getString(id, null) != record) return null
+        return readPairing(record) { store.getKey(alias(id), null) }
     }
 
     @Synchronized
-    fun forget() {
-        prefs.edit().clear().apply()
-        state.value = Pairing.NONE
-        runCatching { store.deleteEntry(ALIAS) }
+    fun forget(id: String) {
+        prefs.edit().remove(id).apply()
+        runCatching { store.deleteEntry(alias(id)) }
+        refresh()
     }
 
     // Caller runs on IO. The one-time QR key wraps an independent phone-generated key.
@@ -117,27 +124,29 @@ class DesktopSync(private val app: NotiqApp) {
 
     @Synchronized
     private fun save(host: String, token: String, key: String) {
-        check(!prefs.contains("pair"))
+        val number = prefs.getLong("next", 1L)
+        val id = "pair-$number"
         val local = KeyGenerator.getInstance("AES", "AndroidKeyStore").run {
-            init(KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            init(KeyGenParameterSpec.Builder(alias(id), KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
             generateKey()
         }
-        check(prefs.edit().putString("pair", seal(local, "$host $token $key")).commit())
-        state.value = Pairing.PAIRED
+        check(prefs.edit().putLong("next", number + 1).putString(id, seal(local, "$host $token $key")).commit())
+        refresh()
     }
 
     fun send(code: String, at: Long) {
-        val record = prefs.getString("pair", null) ?: return
         if (!code.matches(Regex("[0-9]{4,10}"))) return
-        app.scope.launch(Dispatchers.IO) {
-            runCatching {
-                val (host, token, key) = restore(record) ?: return@launch
-                val body = seal(SecretKeySpec(key.decode(), "AES"), "receive $at $code")
-                repeat(3) {
-                    if (prefs.getString("pair", null) != record || System.currentTimeMillis() - at !in 0 until 120000L) return@launch
-                    if (runCatching { post(host, token, body) }.isSuccess) return@launch
-                    delay(1500L shl it)
+        for ((id, record) in pairingRecords(prefs.all)) {
+            app.scope.launch(Dispatchers.IO) {
+                runCatching {
+                    val (host, token, key) = restore(id, record) ?: return@launch
+                    val body = seal(SecretKeySpec(key.decode(), "AES"), "receive $at $code")
+                    repeat(3) {
+                        if (prefs.getString(id, null) != record || System.currentTimeMillis() - at !in 0 until 120000L) return@launch
+                        if (runCatching { post(host, token, body) }.isSuccess) return@launch
+                        delay(1500L shl it)
+                    }
                 }
             }
         }
