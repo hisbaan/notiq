@@ -30,6 +30,12 @@ if [[ $GITHUB_EVENT_NAME == workflow_dispatch ]]; then
 fi
 
 checksum=$(sha256sum "$archive" | cut -d' ' -f1)
+if [[ -f tap/Casks/$cask.rb ]]; then
+  message="chore(notiq): update $cask to $version"
+else
+  message="feat(notiq): add $cask cask at $version"
+fi
+
 mkdir -p tap/Casks
 cat > "tap/Casks/$cask.rb" <<CASK
 cask "$cask" do
@@ -55,6 +61,6 @@ git add "Casks/$cask.rb"
 if ! git diff --cached --quiet; then
   git -c user.name='github-actions[bot]' \
     -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-    commit -m "Update $cask to $version"
+    commit -m "$message"
   git push
 fi
