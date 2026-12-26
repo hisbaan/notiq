@@ -65,7 +65,7 @@ needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoo
 fails { http.WsConnError, std.sys.IoError } {
     let ws = connect(config)?
     defer http.WsConn.abort(move ws)
-    if !register(mut ws, config.publisher)? { return }
+    if receive(mut ws, deadline())? != "ready" { return }
     pump(mut agent, listener, dir, config, mut ws)?
 }
 
@@ -99,7 +99,7 @@ fails { http.WsConnError, std.sys.IoError } {
 }
 
 fn run(cmd: str) -> bool
-needs { std.sys.Unix, std.sys.Env, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.sys.Fs, std.sys.Process, Platform, Crypto, Terminal }
+needs { std.sys.Unix, std.sys.Env, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.sys.Fs, std.sys.Process, Platform, Crypto }
 fails { std.sys.IoError } {
     let .Some(home) = std.sys.Env.var("HOME") else { return false }
     let dir = "$home/.local/state/notiq"
@@ -118,28 +118,24 @@ fails { std.sys.IoError } {
     defer { std.sys.Fs.close(move lock) ?? () }
     // A running daemon acknowledges unpair just before closing its WebSocket and releasing this lock.
     std.sys.Fs.lock(lock, if cmd == "unpair" { .Exclusive } else { .ExclusiveNonBlocking })?
+    if cmd == "unpair" { return Platform.forget_secret() }
     let record = Platform.load_secret()
     if cmd == "pair" {
         if !record.is_empty() { std.sys.Stdio.eprintln("Unpair the existing phone first."); return false }
         let .Some(config) = prompt()? else { return false }
         let ws = try { connect(config)? } catch { _ => { std.sys.Stdio.eprintln("Relay connection failed"); return false } }
         defer http.WsConn.abort(move ws)
-        let ok = (register(mut ws, config.publisher) ?? false) && (pair(mut ws, config) ?? false)
+        let ok = (receive(mut ws, deadline()) ?? "") == "ready" && (pair(mut ws, config) ?? false)
         std.sys.Stdio.write_out(if ok { "Paired. Start notiq daemon.\n" } else { "Pairing failed.\n" })?
         return ok
     }
-    let fields = if record.starts_with("[") {
-        std.json.decode<Vec<str>>(record) ?? []
-    } else { record.split(" ") }
-    if fields.len() != 4 { std.sys.Stdio.eprintln("No pairing available. Check the key store or run notiq pair."); return false }
-    let config = Config { host: fields[0].clone(), reader: fields[1].clone(), publisher: fields[2].clone(), key: fields[3].clone() }
-    if cmd == "unpair" {
-        if !Platform.forget_secret() { return false }
-        let ws = try { connect(config)? } catch { _ => { std.sys.Stdio.eprintln("Removed locally. Rotate relay credentials."); return true } }
-        defer http.WsConn.abort(move ws)
-        let rotated = std.enc.hex_32(std.crypto.sha256(std.sys.Random.bytes(32) ?? return false))
-        return register(mut ws, rotated) ?? false
+    let fields = record.split(" ")
+    if fields.len() != 3 {
+        std.sys.Stdio.eprintln(if record.is_empty() { "No pairing available. Check the key store or run notiq pair." }
+            else { "Unsupported pairing. Run notiq unpair, then notiq pair." })
+        return false
     }
+    let config = Config { host: fields[0].clone(), mailbox: fields[1].clone(), key: fields[2].clone() }
     std.sys.Fs.remove(path) ?? ()
     let listener = std.sys.Unix.listen_with_mode(path, 8, 384)?
     defer { std.sys.Net.close(move listener) ?? (); std.sys.Fs.remove(path) ?? () }

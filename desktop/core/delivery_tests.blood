@@ -13,7 +13,7 @@ test "loopback delivery" {
         let token = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         let publisher = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
         let cmd = std.sys.command(binary)
-        cmd.env = .Some(["NOTIQ_READER=$token", "NOTIQ_PORT=0"])
+        cmd.env = .Some(["NOTIQ_PORT=0"])
         let relay = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
             stdin: .Null, stdout: .Capture, stderr: .Inherit, own_group: true, reset_sigpipe: true
         })?
@@ -22,10 +22,17 @@ test "loopback delivery" {
         let _ = relay.read_stdout_within(mut ready, 5000000000)?
         let port = std.num.parse_u16(ready.to_str()?.trim())?
 
-        let ws = http.WsConn.connect("ws://127.0.0.1:$port/v1/receive", [("Authorization", "Bearer $token")], .None,
+        let ws = http.WsConn.connect("ws://127.0.0.1:$port/v1/receive", [("Authorization", "Bearer $publisher")], .None,
             http.WsDialConfig { allow_insecure: true, allow_private_ips: dial_config("1").allow_private_ips })?
         defer http.WsConn.abort(move ws)
-        assert register(mut ws, publisher)?
+        assert receive(mut ws, deadline())? == "ready"
+        assert post_test(port, token, "offline")?.starts_with("HTTP/1.1 204 ")
+        let second = http.WsConn.connect("ws://127.0.0.1:$port/v1/receive", [("Authorization", "Bearer $token")], .None,
+            http.WsDialConfig { allow_insecure: true, allow_private_ips: true })?
+        defer http.WsConn.abort(move second)
+        assert receive(mut second, deadline())? == "ready"
+        assert receive(mut second, deadline())? == "offline"
+        assert request_test(port, "GET /v1/receive HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer $token\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n")?.starts_with("HTTP/1.1 409 ")
         let frame = std.sys.Fs.read_text("../protocol/vector.txt")?.trim()
         let timeout = try { let _ = ws.next_event(std.sys.Clock.now() + 75000000)?; false } catch {
             http.WsConnError.Transport(.Timeout {}) => true
@@ -49,6 +56,10 @@ test "loopback delivery" {
         ws.send_text("confirm $proof", deadline())?
         assert receive(mut ws, deadline())? == "confirmed"
         assert confirmation_test(port, publisher)?.ends_with(proof)
+        assert confirmation_test(port, token)?.starts_with("HTTP/1.1 204 ")
+        second.send_text("ack", deadline())?
+        assert post_test(port, token, "next")?.starts_with("HTTP/1.1 204 ")
+        assert receive(mut second, deadline())? == "next"
     }
 }
 

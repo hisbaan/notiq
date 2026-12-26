@@ -36,9 +36,9 @@ fn demo() needs { Platform, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoErr
     }
 }
 
-pub layer Runtime = { http.DnsLookup, Crypto, Terminal }
+pub layer Runtime = { http.DnsLookup, Crypto }
 
-pub fn cli() needs { Platform, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Fs, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, Crypto, Terminal } fails { std.sys.IoError } {
+pub fn cli() needs { Platform, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Fs, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, Crypto } fails { std.sys.IoError } {
     let args = std.os.args()
     let cmd = if args.len() == 1 { args[0].clone() } else { "" }
     if cmd == "doctor" {

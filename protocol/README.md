@@ -1,31 +1,33 @@
-# Single-mailbox protocol v1
+# Shared relay protocol
 
 ## Pairing
 
 The terminal QR contains five space-delimited fields.
 
 ```text
-notiq2 HOST PUBLISHER BOOTSTRAP EXPIRES_MS
+notiq2 HOST MAILBOX BOOTSTRAP EXPIRES_MS
 ```
 
-`HOST` is the relay hostname with an optional port. `PUBLISHER` is a 32-byte credential encoded as lowercase hex. `BOOTSTRAP` is an independent 32-byte key encoded as unpadded base64url. The QR expires two minutes after generation. Both devices check the expiry in Unix milliseconds.
+`HOST` is the relay hostname with an optional port. `MAILBOX` is a fresh, random 32-byte desktop-generated credential encoded as lowercase hex. `BOOTSTRAP` is an independent 32-byte key encoded as unpadded base64url. The QR expires two minutes after generation. Both devices check the expiry in Unix milliseconds.
 
 Scan the intended terminal privately and verify the relay hostname. Anyone recording the QR can impersonate a phone during pairing or recover the event key from a recorded pairing exchange. The protocol lacks forward secrecy. Treat it as experimental.
 
 Android encrypts the pairing request with the bootstrap key and posts it through the mailbox. HTTP 204 acknowledges queueing only. After storing the event key in the platform secret store, the desktop sends `confirm PROOF` instead of a normal acknowledgement. PROOF is lowercase hex HMAC-SHA256 keyed by the decoded event key over the ASCII prefix `notiq2 confirm ` followed by the exact base64url pairing body. The relay acknowledges with `confirmed`.
 
-Android polls `GET /v1/confirmation` using the publisher bearer token. HTTP 204 means pending. HTTP 200 carries the 64-character proof. The relay retains it for two minutes or until publisher rotation. Android verifies the proof and QR deadline before saving the pairing. If confirmation is interrupted after desktop storage, unpair the desktop before scanning a replacement QR.
+Android polls `GET /v1/confirmation` using the mailbox bearer token. HTTP 204 means pending. HTTP 200 carries the 64-character proof. The relay retains it for two minutes. Android verifies the proof and QR deadline before saving the pairing. If confirmation is interrupted after desktop storage, unpair the desktop before scanning a replacement QR.
 
 ## Delivery
 
-1. The desktop connects to `wss://HOST/v1/receive` with the reader bearer token. Its first text frame registers the publisher token. Changing the token clears the queue. The relay replies `ready` and allows one active reader.
-2. Android sends `POST https://HOST/v1/code` with the publisher bearer token and a Content-Length header. The relay accepts up to 512 base64url characters per body. It rejects chunked requests.
+1. The desktop connects to `wss://HOST/v1/receive` with `Authorization: Bearer MAILBOX`. The relay sends `ready` immediately after upgrading. A second reader for the same mailbox receives HTTP 409.
+2. Android sends `POST https://HOST/v1/code` with the mailbox bearer token and a Content-Length header. The relay accepts up to 512 base64url characters per body. It rejects chunked requests.
 3. The [mailbox](../relay/main.blood) holds up to eight entries for two minutes each. Identical queued bodies count as one entry. HTTP 204 means accepted, including duplicates. HTTP 429 indicates a full queue or a new post within the rate limit interval of 500 milliseconds.
 4. The desktop receives one body per WebSocket text frame and replies `ack` after processing or discarding it. Disconnecting before acknowledgement permits redelivery. An acknowledgement says nothing about whether the user filled a field.
 
 The relay sends WebSocket pings every 15 seconds. The daemon reconnects after 45 seconds without an incoming event.
 
-Desktop unpair removes the local secret and attempts to register a fresh publisher token. Android unpair deletes the local pairing record and stops new sends.
+Android pairs with each desktop separately and encrypts and posts a copy of each code with that desktop’s own event key and mailbox ID. Each mailbox has independent acknowledgements, retries and confirmation state.
+
+Unpair on Android to stop new sends to that desktop. Desktop unpair deletes its local secret. Neither operation recalls in-flight or queued messages. Pairing again generates a new mailbox and keys.
 
 ## Encrypted bodies
 

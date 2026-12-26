@@ -1,11 +1,43 @@
 namespace relay
 
-struct Server {
-    reader: str
-    publisher: str = ""
+struct Slot {
+    id: str = ""
+    occupied: bool = false
     proof: str = ""
     proof_until: u64 = 0
     box: Mailbox = Mailbox { queue: Vec.new() }
+}
+
+struct Client {
+    raw: i32
+    deadline: u64
+    slot: Option<u64> = .None
+    ping: u64 = 0
+    pending: str = ""
+    buf: std.bytes.Bytes = std.bytes.Bytes.new()
+}
+
+// Slot indices remain stable while a reader is attached.
+fn locate(mut slots: Vec<Slot>, id: str) -> Option<u64> {
+    let free = slots.len()
+    for i in 0..slots.len() {
+        if slots[i].id == id { return .Some(i) }
+        if slots[i].id.is_empty() { free = i }
+    }
+    if free == slots.len() {
+        if free >= 1024 { return .None }
+        slots.push(Slot {})
+    }
+    slots[free].id = id.clone()
+    .Some(free)
+}
+
+fn expire(mut slot: Slot, time: u64) {
+    if slot.proof_until <= time { slot.proof = "" }
+    let _ = dispatch(mut slot.box, "get", time)
+    if !slot.occupied && slot.proof.is_empty() && slot.box.queue.is_empty() && slot.box.next_post <= time {
+        slot.id = ""
+    }
 }
 
 fn token(s: str) -> bool {
@@ -33,63 +65,67 @@ fn respond(fd: std.os.Fd, status: str) -> bool needs { std.sys.Net } fails { std
     false
 }
 
-fn read_more(fd: std.os.Fd, mut buf: std.bytes.Bytes, deadline: u64) -> bool
+// A partial request yields to other clients until its two-second deadline.
+fn request(mut slots: Vec<Slot>, mut client: Client, fd: std.os.Fd) -> bool
 needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
-    while now() < deadline && buf.len() < 8192 {
-        let n = try { std.sys.Net.recv_upto(fd, mut buf, 8192)? } catch {
-            std.sys.IoError { kind: .WouldBlock, .. } => { std.sys.Clock.sleep(std.time.Duration { ns: 5000000 }); continue }
-            _ => ?
-        }
-        return n > 0
+    let n = try { std.sys.Net.recv_upto(fd, mut client.buf, 8192)? } catch {
+        std.sys.IoError { kind: .WouldBlock, .. } => return true
+        _ => ?
     }
-    false
-}
-
-// The upstream proxy terminates TLS. Process only one bounded HTTP request per connection.
-fn request(mut server: Server, fd: std.os.Fd, occupied: bool) -> bool
-needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
-    let buf = std.bytes.Bytes.new()
-    let deadline = now() + 2000
+    if n == 0 { return false }
+    let buf = client.buf.view_of()
     let scan: u64 = 0
-    while read_more(fd, mut buf, deadline)? {
-        let end = try { http.scan_head(buf, mut scan)? } catch { std.NotFound {} => continue }
-        let h = try { http.parse_head(buf, end)? } catch { http.Rejected { .. } => return false }
-        let path = span(buf, h.target)
-        let auth = header(buf, h, "authorization")
-        if h.chunked || h.content_length > 512 { return respond(fd, "400 Bad Request")? }
-        if path == "/v1/confirmation" && h.method is .Get {
-            if server.publisher.is_empty() || auth != "Bearer ${server.publisher}" { return respond(fd, "403 Forbidden")? }
-            if now() >= server.proof_until { return respond(fd, "204 No Content")? }
-            std.sys.Net.send(fd, "HTTP/1.1 200 OK\r\nCache-Control: no-store\r\nContent-Length: 64\r\nConnection: close\r\n\r\n${server.proof}")?
-            return false
-        }
-        if path == "/v1/code" && h.method is .Post {
-            if server.publisher.is_empty() || auth != "Bearer ${server.publisher}" { return respond(fd, "403 Forbidden")? }
-            while buf.len() < end + h.content_length {
-                if !read_more(fd, mut buf, deadline)? { return false }
+    let end = try { http.scan_head(buf, mut scan)? } catch { std.NotFound {} => return buf.len() < 8192 }
+    let h = try { http.parse_head(buf, end)? } catch { http.Rejected { .. } => return false }
+    let path = span(buf, h.target)
+    let auth = header(buf, h, "authorization")
+    if h.chunked || h.content_length > 512 { return respond(fd, "400 Bad Request")? }
+    if !auth.starts_with("Bearer ") { return respond(fd, "403 Forbidden")? }
+    let id = auth.split(" ")
+    if id.len() != 2 || !token(id[1]) { return respond(fd, "403 Forbidden")? }
+    if path == "/v1/confirmation" && h.method is .Get {
+        for slot in slots {
+            if slot.id == id[1] && now() < slot.proof_until {
+                std.sys.Net.send(fd, "HTTP/1.1 200 OK\r\nCache-Control: no-store\r\nContent-Length: 64\r\nConnection: close\r\n\r\n${slot.proof}")?
+                return false
             }
-            let body = std.text.from_utf8_slice(buf.view_of()[end..end+h.content_length]) ?? ""
-            if body.is_empty() { return false }
-            for c in body.chars() {
-                if !(c >= 65 && c <= 90 || c >= 97 && c <= 122 || c >= 48 && c <= 57 || c == 45 || c == 95) {
-                    return respond(fd, "400 Bad Request")?
-                }
-            }
-            let result = dispatch(mut server.box, "post $body", now())
-            return respond(fd, if result == "ok" { "204 No Content" } else { "429 Too Many Requests" })?
         }
-        if path != "/v1/receive" || !h.upgrade || !(h.method is .Get) || auth != "Bearer ${server.reader}" {
-            return respond(fd, "403 Forbidden")?
-        }
-        if occupied { return respond(fd, "409 Conflict")? }
-        let key = header(buf, h, "sec-websocket-key")
-        if key.len() != 24 || header(buf, h, "sec-websocket-version") != "13" || header(buf,h,"upgrade") != "websocket" { return false }
-        let accept = http.websocket_accept_key(key)
-        if accept.is_empty() { return false }
-        std.sys.Net.send(fd, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: $accept\r\n\r\n")?
-        return true
+        return respond(fd, "204 No Content")?
     }
-    false
+    if path == "/v1/code" && h.method is .Post {
+        if buf.len() < end + h.content_length { return buf.len() < 8192 }
+        let body = std.text.from_utf8_slice(buf[end..end+h.content_length]) ?? ""
+        if body.is_empty() { return false }
+        for c in body.chars() {
+            if !(c >= 65 && c <= 90 || c >= 97 && c <= 122 || c >= 48 && c <= 57 || c == 45 || c == 95) {
+                return respond(fd, "400 Bad Request")?
+            }
+        }
+        let .Some(i) = locate(mut slots, id[1]) else { return respond(fd, "503 Service Unavailable")? }
+        let result = dispatch(mut slots[i].box, "post $body", now())
+        return respond(fd, if result == "ok" { "204 No Content" } else { "429 Too Many Requests" })?
+    }
+    if path != "/v1/receive" || !h.upgrade || !(h.method is .Get) {
+        return respond(fd, "403 Forbidden")?
+    }
+    let key = header(buf, h, "sec-websocket-key")
+    if key.len() != 24 || header(buf, h, "sec-websocket-version") != "13" || header(buf,h,"upgrade") != "websocket" { return false }
+    let accept = http.websocket_accept_key(key)
+    if accept.is_empty() { return false }
+    let .Some(i) = locate(mut slots, id[1]) else { return respond(fd, "503 Service Unavailable")? }
+    if slots[i].occupied { return respond(fd, "409 Conflict")? }
+    // Reserve at least 32 of the 256 sockets for short HTTP requests.
+    let readers: u64 = 0
+    for slot in slots { if slot.occupied { readers += 1 } }
+    if readers >= 224 { return respond(fd, "503 Service Unavailable")? }
+    std.sys.Net.send(fd, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: $accept\r\n\r\n")?
+    send_frame(fd, 1, "ready")?
+    slots[i].occupied = true
+    client.slot = .Some(i)
+    client.buf = std.bytes.Bytes.new()
+    client.deadline = now() + 45000
+    client.ping = now() + 15000
+    true
 }
 
 fn send_frame(fd: std.os.Fd, op: u8, text: str) needs { std.sys.Net } fails { std.sys.IoError } {
@@ -97,92 +133,102 @@ fn send_frame(fd: std.os.Fd, op: u8, text: str) needs { std.sys.Net } fails { st
     std.sys.Net.send(fd, bytes)?
 }
 
-fn post_pending(mut server: Server, listener: std.os.Fd) needs { std.sys.Net, std.sys.Clock } {
-    let fd = try { std.sys.Net.accept_nonblocking(listener)? } catch { std.sys.IoError { .. } => return }
-    defer { std.sys.Net.close(move fd) ?? () }
-    let _ = request(mut server, fd, true) ?? false
+fn stream(mut slot: Slot, mut client: Client, fd: std.os.Fd) -> bool
+needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    if client.pending.is_empty() && !slot.box.queue.is_empty() {
+        let item = dispatch(mut slot.box, "get", now())
+        if item != "empty" {
+            send_frame(fd, 1, item)?
+            client.pending = item
+            client.deadline = now() + 10000
+        }
+    }
+    if now() >= client.ping {
+        send_frame(fd, 9, "")?
+        client.ping = now() + 15000
+    }
+    match http.ws_decode_frame(client.buf, 1024) {
+        .Incomplete => {
+            let n = try { std.sys.Net.recv_upto(fd, mut client.buf, 2048)? } catch {
+                std.sys.IoError { kind: .WouldBlock, .. } => return true
+                _ => ?
+            }
+            return n > 0
+        }
+        .Frame { frame, consumed } => {
+            if !frame.masked || !frame.fin { return false }
+            let rest = std.bytes.Bytes.new()
+            rest.push_bytes(client.buf.view_of()[consumed..])
+            client.buf = rest
+            if frame.opcode == 8 { send_frame(fd, 8, "")?; return false }
+            if frame.opcode == 9 {
+                let pong = http.ws_encode_frame(true, 10, frame.payload, .None)
+                std.sys.Net.send(fd, pong)?
+                return true
+            }
+            if frame.opcode == 10 {
+                if client.pending.is_empty() { client.deadline = now() + 45000 }
+                return true
+            }
+            if frame.opcode != 1 { return false }
+            let text = std.text.from_utf8(frame.payload) ?? ""
+            if client.pending.is_empty() { return false }
+            let fields = text.split(" ")
+            if text != "ack" && !(fields.len() == 2 && fields[0] == "confirm" && token(fields[1])) { return false }
+            if dispatch(mut slot.box, "ack ${client.pending}", now()) != "ok" { return false }
+            if text != "ack" {
+                slot.proof = fields[1].clone()
+                slot.proof_until = now() + 120000
+                send_frame(fd, 1, "confirmed")?
+            }
+            client.pending = ""
+            client.deadline = now() + 45000
+            true
+        }
+        _ => false
+    }
 }
 
-fn stream(mut server: Server, listener: std.os.Fd, fd: std.os.Fd)
-needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
-    let ready = false
-    let pending = ""
-    let deadline = now() + 5000
-    let ping = now() + 15000
-    let buf = std.bytes.Bytes.new()
-    while now() < deadline {
-        post_pending(mut server, listener)
-        if ready && pending.is_empty() {
-            let item = dispatch(mut server.box, "get", now())
-            if item != "empty" {
-                send_frame(fd, 1, item)?
-                pending = item
-                deadline = now() + 10000
+fn serve(listener: std.os.Fd) needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    let slots: Vec<Slot> = []
+    let clients: Vec<Client> = []
+    let sweep = now()
+    while true {
+        let time = now()
+        if time >= sweep {
+            for i in 0..slots.len() { expire(mut slots[i], time) }
+            sweep = time + 1000
+        }
+        // Bound both simultaneous sockets and new connections per tick.
+        for attempt in 0..8 {
+            if clients.len() >= 256 { break }
+            let fd = try { std.sys.Net.accept_nonblocking(listener)? } catch {
+                std.sys.IoError { .. } => break
+            }
+            clients.push(Client { raw: std.os.into_raw(move fd), deadline: time + 2000 })
+        }
+        let i: u64 = 0
+        while i < clients.len() {
+            // Each live client owns one descriptor between ticks.
+            let fd = std.os.from_raw(clients[i].raw)
+            let keep = if time >= clients[i].deadline { false }
+                else if clients[i].slot is .Some(index) { stream(mut slots[index], mut clients[i], fd) ?? false }
+                else { request(mut slots, mut clients[i], fd) ?? false }
+            if keep {
+                clients[i].raw = std.os.into_raw(move fd)
+                i += 1
+            } else {
+                std.sys.Net.close(move fd) ?? ()
+                if clients[i].slot is .Some(index) { slots[index].occupied = false }
+                let last = clients.pop() ?? break
+                if i < clients.len() { clients[i] = last }
             }
         }
-        if ready && now() >= ping {
-            send_frame(fd, 9, "")?
-            ping = now() + 15000
-        }
-        match http.ws_decode_frame(buf, 1024) {
-            .Incomplete => {
-                let n = try { std.sys.Net.recv_upto(fd, mut buf, 2048)? } catch {
-                    std.sys.IoError { kind: .WouldBlock, .. } => { std.sys.Clock.sleep(std.time.Duration { ns: 30000000 }); continue }
-                    _ => ?
-                }
-                if n == 0 { return }
-            }
-            .Frame { frame, consumed } => {
-                if !frame.masked || !frame.fin { return }
-                let rest = std.bytes.Bytes.new()
-                rest.push_bytes(buf.view_of()[consumed..])
-                buf = rest
-                if frame.opcode == 8 { send_frame(fd, 8, "")?; return }
-                if frame.opcode == 9 {
-                    let pong = http.ws_encode_frame(true, 10, frame.payload, .None)
-                    std.sys.Net.send(fd, pong)?
-                    continue
-                }
-                if frame.opcode == 10 {
-                    if ready && pending.is_empty() { deadline = now() + 45000 }
-                    continue
-                }
-                if frame.opcode != 1 { return }
-                let text = std.text.from_utf8(frame.payload) ?? ""
-                if !ready {
-                    if !token(text) { return }
-                    if server.publisher != text {
-                        server.box = Mailbox { queue: Vec.new() }
-                        server.publisher = text.clone()
-                        server.proof_until = 0
-                    }
-                    ready = true
-                    send_frame(fd, 1, "ready")?
-                } else if !pending.is_empty() {
-                    let fields = text.split(" ")
-                    if text != "ack" && !(fields.len() == 2 && fields[0] == "confirm" && token(fields[1])) { return }
-                    if dispatch(mut server.box, "ack $pending", now()) != "ok" { return }
-                    if text != "ack" {
-                        server.proof = fields[1].clone()
-                        server.proof_until = now() + 120000
-                        send_frame(fd, 1, "confirmed")?
-                    }
-                    pending = ""
-                } else { return }
-                deadline = now() + 45000
-            }
-            _ => return
-        }
+        std.sys.Clock.sleep(std.time.Duration { ns: 10000000 })
     }
 }
 
 pub fn main() needs { std.sys.Env, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError } {
-    let reader = std.sys.Env.var("NOTIQ_READER") ?? ""
-    if !token(reader) {
-        std.sys.Stdio.eprintln("Set NOTIQ_READER to a 32-byte lowercase hex token")
-        std.sys.Process.exit(1)
-        return
-    }
     let port = try { std.num.parse_u16(std.sys.Env.var("NOTIQ_PORT") ?? "8711")? } catch {
         std.Malformed { .. } | std.Overflow { .. } => {
             std.sys.Stdio.eprintln("NOTIQ_PORT must be an IPv4 port number")
@@ -190,22 +236,35 @@ pub fn main() needs { std.sys.Env, std.sys.Net, std.sys.Clock, std.sys.Stdio, st
             return
         }
     }
-    let server = Server { reader }
     let addr: u32 = if (std.sys.Env.var("NOTIQ_BIND_ALL") ?? "") == "1" { 0 } else { 0x7f000001 }
     let listener = std.sys.Net.listen(.V4 { ip: std.sys.Ipv4Addr { addr }, port }, std.sys.ListenOptions {})?
     defer { std.sys.Net.close(move listener) ?? () }
     std.sys.Net.set_nonblocking(listener, true)?
     // Let a parent process discover the OS-assigned port without racing another listener.
     if port == 0 { std.sys.Stdio.write_out("${std.sys.Net.local_port(listener)?}\n")? }
-    while true {
-        let _ = dispatch(mut server.box, "get", now())
-        let fd = try { std.sys.Net.accept_nonblocking(listener)? } catch {
-            std.sys.IoError { kind: .WouldBlock, .. } => { std.sys.Clock.sleep(std.time.Duration { ns: 30000000 }); continue }
-            _ => ?
-        }
-        defer { std.sys.Net.close(move fd) ?? () }
-        if request(mut server, fd, false) ?? false {
-            stream(mut server, listener, fd) ?? ()
-        }
-    }
+    serve(listener)?
+}
+
+test "cleanup preserves readers and proofs and recycles expired mailboxes" {
+    let slots: Vec<Slot> = []
+    assert locate(mut slots, "a") == .Some(0)
+    assert locate(mut slots, "b") == .Some(1)
+    slots[0].occupied = true
+    slots[1].proof = "proof"
+    slots[1].proof_until = 120000
+    expire(mut slots[0], 120000)
+    expire(mut slots[1], 119999)
+    assert locate(mut slots, "a") == .Some(0)
+    assert locate(mut slots, "c") == .Some(2)
+    expire(mut slots[1], 120000)
+    assert locate(mut slots, "d") == .Some(1)
+    assert slots[1].proof.is_empty()
+    assert slots[0].occupied
+}
+
+test "capacity keeps existing mailboxes reachable" {
+    let slots: Vec<Slot> = []
+    for i in 0..1024 { assert locate(mut slots, "id$i") == .Some(i) }
+    assert locate(mut slots, "extra") == .None
+    assert locate(mut slots, "id0") == .Some(0)
 }

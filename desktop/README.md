@@ -42,18 +42,20 @@ For automatic startup after pairing, install [com.hisbaan.notiq.plist](https://r
 
 ## Connect a phone
 
-For a relay resolving to a private LAN or VPN address, set `NOTIQ_ALLOW_PRIVATE_IPS=1` for `pair`, `daemon` and `unpair`. Include the setting in the daemon environment via a systemd user service override or the LaunchAgent's `EnvironmentVariables`. Use a hostname covered by a trusted TLS certificate. The opt-in only changes address filtering.
+For a relay resolving to a private LAN or VPN address, set `NOTIQ_ALLOW_PRIVATE_IPS=1` for `pair` and `daemon`. Include the setting in the daemon environment via a systemd user service override or the LaunchAgent's `EnvironmentVariables`. Use a hostname covered by a trusted TLS certificate. The opt-in only changes address filtering.
 
 1. Run `notiq doctor` to check platform services. Use `notiq demo` to try a synthetic code in a simulated terminal field without pairing.
-2. Set up the relay. Run `notiq pair` in a private terminal and enter the relay hostname and reader token. The QR contains credentials and expires in two minutes. Keep the whole QR visible and private.
+2. Set up the relay. Run `notiq pair` in a private terminal and enter the relay hostname. The QR contains credentials and expires in two minutes. Keep the whole QR visible and private.
 3. In Notiq on Android, open **Settings → Desktop sync → Scan desktop QR**. Check the hostname before choosing **Share codes with this desktop**. Confirm that the terminal reports success. If pairing fails on either end, remove the pairing on both devices before retrying.
 4. Start `notiq daemon` in the foreground or use the platform's startup service. Run `notiq status` from another terminal. `notiq pause` discards the pending offer and suppresses offers until `notiq resume` or a daemon restart.
+
+Repeat pairing for each additional desktop. Android lists paired desktops by number and relay host. Each receives its own encrypted copy.
 
 Codes expire two minutes after the original message timestamp. Keep both clocks synchronized. If another code arrives while an offer is pending, the daemon clears the offer and suppresses competing codes to avoid choosing the wrong one. Acknowledging a delivery does not indicate that the field was filled.
 
 ## Disconnect
 
-Disable the user service or unload the launch agent. Run `notiq unpair` and remove the pairing on Android. If the desktop cannot reach the relay to revoke publishing access, rotate the relay credentials. Remove the installed files and startup configuration when uninstalling.
+Disable the user service or unload the launch agent. Run `notiq unpair` and remove the pairing on Android. Removing the desktop on Android stops new sends to it. Already queued codes expire normally. Remove the installed files and startup configuration when uninstalling.
 
 ## Implementation and testing
 

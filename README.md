@@ -1,6 +1,6 @@
 # Notiq
 
-[Android notification actions](docs/android.md) and an optional [desktop companion](desktop/README.md) for filling verification codes via a [private relay](relay/README.md).
+[Android notification actions](docs/android.md) and an optional [desktop companion](desktop/README.md) for filling verification codes via a [shared relay](relay/README.md).
 
 ## Build locally
 
