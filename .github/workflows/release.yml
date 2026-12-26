@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: Build artifacts only, or select canary to publish Android, Linux and macOS from main
+        description: Build artifacts only, or select canary to publish all packages and update Homebrew from main
         type: choice
         options: [all, android, linux, macos, canary]
         default: all
@@ -117,7 +117,7 @@ jobs:
   publish:
     if: github.event_name == 'release' || inputs.target == 'canary'
     needs: [version, desktop, android]
-    concurrency: notiq-publish-${{ inputs.target || github.event.release.tag_name }}
+    concurrency: notiq-publish
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -136,13 +136,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bash .github/publish-packages.sh
       - uses: actions/checkout@v4
-        if: github.event_name == 'release' && !github.event.release.prerelease
+        if: inputs.target == 'canary' || (github.event_name == 'release' && !github.event.release.prerelease)
         with:
           repository: hisbaan/homebrew-tap
           token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           path: tap
       - name: Update Homebrew formula
-        if: github.event_name == 'release' && !github.event.release.prerelease
+        if: inputs.target == 'canary' || (github.event_name == 'release' && !github.event.release.prerelease)
         run: bash .github/publish-homebrew.sh
       - name: Remove older canary release assets
         if: inputs.target == 'canary'

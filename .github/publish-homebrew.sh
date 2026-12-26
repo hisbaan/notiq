@@ -2,7 +2,22 @@
 set -euo pipefail
 
 archive="dist/notiq-$TAG-aarch64-darwin.tar.gz"
+release=$TAG
 version=${TAG#v}
+if [[ $GITHUB_EVENT_NAME == workflow_dispatch ]]; then
+  release=canary
+  build=${TAG#canary-}
+  version=0.0.${build%%-*}
+  # A slower run must not roll back the formula to an older archive.
+  if [[ -f tap/Formula/notiq.rb ]] && grep -q '/download/canary/' tap/Formula/notiq.rb; then
+    previous=$(awk -F'"' '/^  version / {print $2}' tap/Formula/notiq.rb)
+    if ! printf '%s\n' "$previous" "$version" | sort -VC; then
+      echo "Skipping superseded build $version"
+      exit 0
+    fi
+  fi
+fi
+
 checksum=$(sha256sum "$archive" | cut -d' ' -f1)
 if [[ -f tap/Formula/notiq.rb ]]; then
   message="chore(notiq): update notiq to $version"
@@ -15,7 +30,7 @@ cat > "tap/Formula/notiq.rb" <<FORMULA
 class Notiq < Formula
   desc "Desktop companion for Android verification codes"
   homepage "https://github.com/$GITHUB_REPOSITORY"
-  url "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/${archive##*/}"
+  url "https://github.com/$GITHUB_REPOSITORY/releases/download/$release/${archive##*/}"
   version "$version"
   sha256 "$checksum"
 
