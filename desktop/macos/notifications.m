@@ -1,3 +1,4 @@
+#import <ApplicationServices/ApplicationServices.h>
 #import <Foundation/Foundation.h>
 #import <UserNotifications/UserNotifications.h>
 #import <dispatch/dispatch.h>
@@ -39,6 +40,15 @@ static void authorize(UNUserNotificationCenter *notifications, void (^completion
         else if (!granted) fprintf(stderr, "Notiq: enable alerts in System Settings > Notifications > Notiq\n");
         if (completion) completion(granted && !error);
     }];
+}
+
+void notiq_request_accessibility(void) {
+    @autoreleasepool {
+        if (AXIsProcessTrusted()) return;
+        NSDictionary *options = @{(__bridge NSString *)kAXTrustedCheckOptionPrompt: @YES};
+        // The prompt is asynchronous. The daemon checks trust again before each fill.
+        AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)options);
+    }
 }
 
 void notiq_notifications_start(void) {

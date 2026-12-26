@@ -26,29 +26,33 @@ The foreground PID must match the accessible field's process. Browser subprocess
 
 ### macOS on Apple Silicon
 
-Choose one Homebrew channel. Both install `Notiq.app`, the `notiq` command and `qrencode`. Uninstall the current cask before switching channels.
+The Homebrew formula installs the full `Notiq.app` bundle under Homebrew, the `notiq` command and `qrencode`.
 
 ```sh
-brew install --cask hisbaan/tap/notiq
-# Or install the latest manually published build
-brew install --cask hisbaan/tap/notiq@canary
+brew install hisbaan/tap/notiq
 ```
+
+If migrating from a cask, unload the old agent with `launchctl bootout "gui/$(id -u)/com.hisbaan.notiq"` if loaded and remove `~/Library/LaunchAgents/com.hisbaan.notiq.plist` if present. Run `brew uninstall --cask notiq` or `brew uninstall --cask notiq@canary` before installing the formula.
+
+After [pairing](#connect-a-phone), run `brew services start notiq` without sudo to start the daemon now and at login. Use `brew services stop notiq` to disable it.
+
+At startup the daemon asks macOS for Accessibility access so it can fill the focused field. Enable **Notiq** in **System Settings → Privacy & Security → Accessibility**. If it isn't listed, run `open -R "$(brew --prefix notiq)/libexec/Notiq.app"` and drag the selected app from Finder into the list. Ad-hoc signing can require renewed consent after upgrades.
 
 For an archive installation, install `qrencode` with Homebrew. Source builds also require Xcode Command Line Tools and Homebrew `openssl@3`. The archive bundles libcrypto.
 
-If installing manually, place `Notiq.app` in `/Applications`. Use `/Applications/Notiq.app/Contents/MacOS/notiq` for the commands below. Grant Accessibility access to the agent. Ad-hoc signing can require renewed consent after upgrades.
+If installing manually, place `Notiq.app` in `/Applications`. Use `/Applications/Notiq.app/Contents/MacOS/notiq` for the commands below.
 
 Run `notiq demo` from the installed app to request notification permission and send a test alert without a phone. The daemon also requests permission at startup. A successful request means macOS accepted it for delivery. To check permission without prompting, run `notiq doctor`. If alerts are disabled, open **System Settings → Notifications → Notiq** and enable notifications with banners or alerts. Check Focus if alerts are enabled but silent. Filling still works without notifications.
 
 For development, run `make package/desktop` and use `build/Notiq.app/Contents/MacOS/notiq demo` to test notifications. The standalone binary lacks the app bundle identity required by Notification Center.
 
-For automatic startup after pairing, install [com.hisbaan.notiq.plist](https://raw.githubusercontent.com/hisbaan/notiq/main/desktop/macos/com.hisbaan.notiq.plist) in `~/Library/LaunchAgents/` and load it in the graphical login session.
+For automatic startup with a manual archive installation only, install [com.hisbaan.notiq.plist](https://raw.githubusercontent.com/hisbaan/notiq/main/desktop/macos/com.hisbaan.notiq.plist) in `~/Library/LaunchAgents/` and load it in the graphical login session.
 
 ## Connect a phone
 
-For a relay resolving to a private LAN or VPN address, set `NOTIQ_ALLOW_PRIVATE_IPS=1` for `pair` and `daemon`. Include the setting in the daemon environment via a systemd user service override or the LaunchAgent's `EnvironmentVariables`. Use a hostname covered by a trusted TLS certificate. The opt-in only changes address filtering.
+For a relay resolving to a private LAN or VPN address, set `NOTIQ_ALLOW_PRIVATE_IPS=1` for `pair` and `daemon`. Include the setting in the daemon environment via a systemd user service override, `~/.homebrew/services/notiq.env` followed by a service restart, or the manual LaunchAgent's `EnvironmentVariables`. Use a hostname covered by a trusted TLS certificate. The opt-in only changes address filtering.
 
-1. Run `notiq doctor` to check platform services. Use `notiq demo` to try a synthetic code in a simulated terminal field without pairing.
+1. Run `notiq doctor` to check platform services. On macOS, Accessibility may fail this check until you start the daemon and grant access. Use `notiq demo` to try a synthetic code in a simulated terminal field without pairing.
 2. Set up the relay. Run `notiq pair` in a private terminal and enter the relay hostname. The QR contains credentials and expires in two minutes. Keep the whole QR visible and private.
 3. In Notiq on Android, open **Settings → Desktop sync → Scan desktop QR**. Check the hostname before choosing **Share codes with this desktop**. Confirm that the terminal reports success. If pairing fails on either end, remove the pairing on both devices before retrying.
 4. Start `notiq daemon` in the foreground or use the platform's startup service. Run `notiq status` from another terminal. `notiq pause` discards the pending offer and suppresses offers until `notiq resume` or a daemon restart.

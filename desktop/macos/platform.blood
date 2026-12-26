@@ -6,6 +6,7 @@ struct Point { x: f64, y: f64 }
 struct Rect { x: f64, y: f64, w: f64, h: f64 }
 
 extern service Native {
+    fn request_accessibility() = "notiq_request_accessibility"
     fn start_notifications() = "notiq_notifications_start"
     fn notification_status() -> i32 = "notiq_notifications_status"
     fn send_notification(demo: u8) -> i32 = "notiq_notifications_send"

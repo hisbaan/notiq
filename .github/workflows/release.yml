@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: Build artifacts only, or select canary to publish all packages from main
+        description: Build artifacts only, or select canary to publish Android and Linux from main
         type: choice
         options: [all, android, linux, macos, canary]
         default: all
@@ -43,7 +43,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: ${{ fromJSON(inputs.target == 'linux' && '["linux"]' || inputs.target == 'macos' && '["macos"]' || '["linux","macos"]') }}
+        platform: ${{ fromJSON((inputs.target == 'linux' || inputs.target == 'canary') && '["linux"]' || inputs.target == 'macos' && '["macos"]' || '["linux","macos"]') }}
     runs-on: ${{ matrix.platform == 'macos' && 'macos-latest' || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@v4
@@ -136,13 +136,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bash .github/publish-packages.sh
       - uses: actions/checkout@v4
-        if: "!github.event.release.prerelease"
+        if: github.event_name == 'release' && !github.event.release.prerelease
         with:
           repository: hisbaan/homebrew-tap
           token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           path: tap
-      - name: Update Homebrew cask
-        if: "!github.event.release.prerelease"
+      - name: Update Homebrew formula
+        if: github.event_name == 'release' && !github.event.release.prerelease
         run: bash .github/publish-homebrew.sh
       - name: Remove older canary release assets
         if: inputs.target == 'canary'
