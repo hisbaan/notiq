@@ -5,7 +5,7 @@ fn command(path: str, name: str) -> str needs { std.sys.Unix, std.sys.Net } {
     defer { std.sys.Net.close(move fd) ?? () }
     try { std.sys.Net.send(fd, name)? } catch { std.sys.IoError { .. } => return "" }
     let data = std.bytes.Bytes.new()
-    let _ = std.sys.Net.recv_upto(fd, mut data, 64) ?? 0
+    let _ = std.sys.Net.recv_upto(fd, mut data, 256) ?? 0
     data.to_str() ?? ""
 }
 
@@ -13,6 +13,7 @@ struct Agent {
     session: Session = Session {}
     stop: bool = false
     previous: u64 = 0
+    failure: str = ""
 }
 
 fn fill_failure(status: str, online: bool, still_pending: bool) -> str {
@@ -70,7 +71,7 @@ needs { std.sys.Net, std.sys.Clock, Platform } {
     }
     let name = data.to_str() ?? ""
     let result = if name == "status" {
-        if online { "online $status" } else { "offline $status" }
+        if online { "online $status" } else { "offline $status (retrying: ${agent.failure})" }
     } else if name == "fill" {
         if Platform.poll(mut agent.session, true) { "filled" }
         else { fill_failure(status, online, pending(agent.session)) }
@@ -99,33 +100,45 @@ fn fresh(dir: str, frame: str) -> bool needs { std.sys.Fs, std.sys.Clock } fails
     true
 }
 
-fn online(mut agent: Agent, listener: std.os.Fd, dir: str, config: Config)
+fn online(mut agent: Agent, listener: std.os.Fd, dir: str, config: Config) -> str
 needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.sys.Env, std.sys.Fs, Platform, Crypto }
 fails { http.WsConnError, std.sys.IoError } {
     let ws = connect(config)?
     defer http.WsConn.abort(move ws)
-    if receive(mut ws, deadline())? != "ready" { return }
+    if receive(mut ws, deadline())? != "ready" { return "relay not ready" }
     pump(mut agent, listener, dir, config, mut ws)?
 }
 
 // Three missed 15-second pings end the session even when TCP never reports a close.
-fn live(last: u64, now: u64) -> bool { now - last < 45000000000 }
+// The monotonic clock may pause during sleep. Check elapsed wall time too.
+fn live(last: u64, now: u64, last_ms: u64, now_ms: u64) -> bool {
+    now - last < 45000000000 && now_ms >= last_ms && now_ms - last_ms < 45000
+}
 
-fn pump(mut agent: Agent, listener: std.os.Fd, dir: str, config: Config, mut ws: http.WsConn)
+fn pump(mut agent: Agent, listener: std.os.Fd, dir: str, config: Config, mut ws: http.WsConn) -> str
 needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, Platform, Crypto }
 fails { http.WsConnError, std.sys.IoError } {
     let last = std.sys.Clock.now()
-    while !agent.stop && live(last, std.sys.Clock.now()) {
+    let last_ms = wall_ms()
+    while !agent.stop {
+        if !live(last, std.sys.Clock.now(), last_ms, wall_ms()) {
+            return "heartbeat expired"
+        }
         tick(mut agent, listener, true)
         if agent.stop { break }
         let event = try { ws.next_event(std.sys.Clock.now() + 75000000)? } catch {
             http.WsConnError.Transport(.Timeout {}) => continue
-            http.WsConnError.Protocol(_) | http.WsConnError.Transport(_) => return
+            http.WsConnError.Protocol(_) | http.WsConnError.Transport(_) => return "connection lost"
         }
-        last = std.sys.Clock.now()
+        // A buffered ping can arrive as the machine wakes from a long sleep.
+        let now_ns = std.sys.Clock.now()
+        let event_ms = wall_ms()
+        if !live(last, now_ns, last_ms, event_ms) { return "heartbeat expired" }
+        last = now_ns
+        last_ms = event_ms
         let frame = match event {
             .Some(.Message(.Text(value))) => value.clone()
-            .None | .Some(.Closed(_)) => return
+            .None | .Some(.Closed(_)) => return "connection closed"
             _ => continue
         }
         let message = open_frame(config.key, frame)
@@ -136,6 +149,20 @@ fails { http.WsConnError, std.sys.IoError } {
             if result == "notify" { let _ = Platform.notify(false) }
         }
         ws.send_text("ack", deadline())?
+    }
+    "stopped"
+}
+
+// Keep URLs, addresses and server-provided text out of control replies.
+fn relay_error(err: http.WsConnError) -> str {
+    match err {
+        .Protocol(.BadUpgrade { status, .. }) => "HTTP $status"
+        .Protocol(_) => "WebSocket protocol"
+        .Transport(.NoAddress { .. }) => "DNS lookup"
+        .Transport(.PrivateAddress { .. }) => "private address blocked"
+        .Transport(.Timeout {}) => "timeout"
+        .Transport(.Tls { .. }) => "TLS"
+        .Transport(_) => "network"
     }
 }
 
@@ -183,10 +210,18 @@ fails { std.sys.IoError } {
     std.sys.Net.set_nonblocking(listener, true)?
     let agent = Agent {}
     while !agent.stop {
-        online(mut agent, listener, dir, config) ?? ()
+        let started = wall_ms()
+        let reason = try { online(mut agent, listener, dir, config)? } catch {
+            std.sys.IoError { .. } => "local I/O"
+            err => relay_error(err)
+        }
+        agent.failure = reason
+        // Retry immediately after a long session or sleep, but pace fast failures.
         for i in 0..30 {
             if agent.stop { break }
             tick(mut agent, listener, false)
+            let now = wall_ms()
+            if now < started || now - started >= 3000 { break }
             std.sys.Clock.sleep(std.time.Duration { ns: 100000000 })
         }
     }

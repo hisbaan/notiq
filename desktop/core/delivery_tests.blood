@@ -60,6 +60,23 @@ test "loopback delivery" {
         second.send_text("ack", deadline())?
         assert post_test(port, token, "next")?.starts_with("HTTP/1.1 204 ")
         assert receive(mut second, deadline())? == "next"
+        // A suspended client may drop the socket before acknowledging delivery.
+        let dropped = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        assert post_test(port, dropped, "queued")?.starts_with("HTTP/1.1 204 ")
+        {
+            let reader = http.WsConn.connect("ws://127.0.0.1:$port/v1/receive", [("Authorization", "Bearer $dropped")], .None,
+                http.WsDialConfig { allow_insecure: true, allow_private_ips: true })?
+            defer http.WsConn.abort(move reader)
+            assert receive(mut reader, deadline())? == "ready"
+            assert receive(mut reader, deadline())? == "queued"
+        }
+        std.sys.Clock.sleep(std.time.Duration { ns: 100000000 })
+        let resumed = http.WsConn.connect("ws://127.0.0.1:$port/v1/receive", [("Authorization", "Bearer $dropped")], .None,
+            http.WsDialConfig { allow_insecure: true, allow_private_ips: true })?
+        defer http.WsConn.abort(move resumed)
+        assert receive(mut resumed, deadline())? == "ready"
+        assert receive(mut resumed, deadline())? == "queued"
+        resumed.send_text("ack", deadline())?
     }
 }
 
@@ -94,12 +111,23 @@ test "private relay access preserves TLS" {
 }
 
 test "idle deadline advances only on inbound activity" {
-    assert live(0, 44999999999)
-    assert !live(0, 45000000000)
-    assert live(15000000000, 45000000000)
+    assert live(0, 44999999999, 0, 44999)
+    assert !live(0, 45000000000, 0, 44999)
+    assert live(15000000000, 45000000000, 15000, 45000)
 }
 
 test "Android confirmation proof" {
     let key = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
     assert pair_proof(key, "frame") == "ca228fb258fbccda4b4131a786b4597c2a01afab808668e4f935765320e75540"
+}
+
+test "sleep expires the relay even when monotonic time barely advances" {
+    assert !live(0, 75000000, 10000, 55000)
+    assert !live(0, 75000000, 10000, 9999)
+    assert live(0, 75000000, 55000, 55075)
+}
+
+test "relay diagnostics omit peer details" {
+    assert relay_error(.Protocol(.BadUpgrade { status: 409, why: "private" })) == "HTTP 409"
+    assert relay_error(.Transport(.NoAddress { host: "private" })) == "DNS lookup"
 }

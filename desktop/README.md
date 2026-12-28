@@ -61,6 +61,8 @@ Repeat pairing for each additional desktop. Android lists paired desktops by num
 
 Codes expire two minutes after the original message timestamp. Keep both clocks synchronized. If another code arrives while an offer is pending, the daemon clears the offer and suppresses competing codes to avoid choosing the wrong one. Acknowledging a delivery does not indicate that the field was filled.
 
+If `notiq fill` reports that the relay is disconnected, run `notiq status`. While offline, the daemon shows the last failure and retries automatically. HTTP 409 means another connection still holds the mailbox. After sleep, allow up to 45 seconds for the relay to release the old connection. If the conflict persists, check for another daemon using the same pairing.
+
 ## Disconnect
 
 Disable the user service or unload the launch agent. Run `notiq unpair` and remove the pairing on Android. Removing the desktop on Android stops new sends to it. Already queued codes expire normally. Remove the installed files and startup configuration when uninstalling.
