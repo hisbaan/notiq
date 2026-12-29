@@ -42,6 +42,13 @@ static void authorize(UNUserNotificationCenter *notifications, void (^completion
     }];
 }
 
+void notiq_print_version(void) {
+    @autoreleasepool {
+        NSString *version = NSBundle.mainBundle.infoDictionary[@"NotiqVersion"] ?: @"development";
+        printf("Notiq %s\n", version.UTF8String);
+    }
+}
+
 void notiq_request_accessibility(void) {
     @autoreleasepool {
         if (AXIsProcessTrusted()) return;

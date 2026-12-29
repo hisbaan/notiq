@@ -27,6 +27,7 @@ The foreground PID must match the accessible field's process. Browser subprocess
 ### macOS on Apple Silicon
 
 The Homebrew formula installs the full `Notiq.app` bundle under Homebrew, the `notiq` command and `qrencode`.
+Run `notiq --version` to see the packaged macOS version and commit. The command reports the installed app, so restart the service after an upgrade.
 
 ```sh
 brew install hisbaan/tap/notiq
@@ -36,7 +37,7 @@ If migrating from a cask, unload the old agent with `launchctl bootout "gui/$(id
 
 After [pairing](#connect-a-phone), run `brew services start notiq` without sudo to start the daemon now and at login. Use `brew services stop notiq` to disable it.
 
-At startup the daemon asks macOS for Accessibility access so it can fill the focused field. Enable **Notiq** in **System Settings → Privacy & Security → Accessibility**. If it isn't listed, run `open -R "$(brew --prefix notiq)/libexec/Notiq.app"` and drag the selected app from Finder into the list. Ad-hoc signing can require renewed consent after upgrades.
+At startup the daemon asks macOS for Accessibility access so it can fill the focused field. Enable **Notiq** in **System Settings → Privacy & Security → Accessibility**. If it isn't listed, run `open -R "$(brew --prefix notiq)/libexec/Notiq.app"` and drag the selected app from Finder into the list. Switching from an ad-hoc build to a self-signed release may require granting access again.
 
 For an archive installation, install `qrencode` with Homebrew. Source builds also require Xcode Command Line Tools and Homebrew `openssl@3`. The archive bundles libcrypto.
 

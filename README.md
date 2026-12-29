@@ -31,9 +31,25 @@ Published stable releases also update `hisbaan/tap/notiq` after the assets uploa
 
 The release workflow reads these repository secrets for Android signing. Keep a backup of the signing key for updates.
 
-- `NOTIQ_KEYSTORE_BASE64` contains the base64-encoded release keystore.
+- `NOTIQ_KEYSTORE_BASE64` contains the base64-encoded Android PKCS#12 release keystore.
 - `NOTIQ_STORE_PASSWORD`, `NOTIQ_KEY_ALIAS` and `NOTIQ_KEY_PASSWORD` select and unlock the key.
 
 For local signing, export those three credentials and set `NOTIQ_KEYSTORE` to the keystore path. Set `NOTIQ_VERSION_CODE` to the intended build number.
 
 **Publish Docker image** publishes the relay to `ghcr.io/hisbaan/notiq` independently. Each run tags the short SHA as `sha-abcdef0`. Manual runs on main also publish `canary`. Published releases and manual tag runs publish `latest`, the original tag and applicable semantic versions (for example `v1.2.3`, `1.2.3`, `1.2`, `1`). Other branches publish only the SHA tag.
+
+### macOS signing
+
+Releases and canaries sign the bundled library and app with a dedicated self-signed identity. Local builds and artifact-only runs default to ad-hoc signing. To use an existing identity locally, run `make package/desktop MACOS_SIGN_IDENTITY="<certificate fingerprint>"`.
+The macOS job verifies the app and library against the certificate pinned in [verify-macos.sh](.github/verify-macos.sh), checks `notiq --version` and records the designated requirement and CDHash in the run summary. Update the pin when intentionally changing the certificate.
+
+Keep the original macOS PKCS#12 file and password backed up separately from the Android keystore. To restore the Actions secrets from the backup directory, run
+
+```sh
+base64 < notiq.p12 | tr -d '\n' | gh secret set NOTIQ_MACOS_P12_BASE64 --repo hisbaan/notiq
+tr -d '\n' < password | gh secret set NOTIQ_MACOS_P12_PASSWORD --repo hisbaan/notiq
+```
+
+Only for a new identity, run `bash .github/create-macos-identity.sh /path/to/new-private-directory` with OpenSSL 3. Replacing the certificate can invalidate existing Accessibility grants.
+
+To test permission persistence, install a signed canary, grant Accessibility and confirm an actual fill works. Record `codesign -d -r- "$(brew --prefix notiq)/libexec/Notiq.app"`. Upgrade to another signed canary with a changed executable, run `brew services restart notiq` and compare the designated requirements. Check that the daemon fills again without another prompt.
