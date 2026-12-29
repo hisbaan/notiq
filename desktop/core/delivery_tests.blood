@@ -23,7 +23,7 @@ test "loopback delivery" {
         let port = std.num.parse_u16(ready.to_str()?.trim())?
 
         let ws = http.WsConn.connect("ws://127.0.0.1:$port/v1/receive", [("Authorization", "Bearer $publisher")], .None,
-            http.WsDialConfig { allow_insecure: true, allow_private_ips: dial_config("1").allow_private_ips })?
+            http.WsDialConfig { allow_insecure: true, allow_private_ips: dial_config().allow_private_ips })?
         defer http.WsConn.abort(move ws)
         assert receive(mut ws, deadline())? == "ready"
         assert post_test(port, token, "offline")?.starts_with("HTTP/1.1 204 ")
@@ -104,10 +104,8 @@ priv fn request_test(port: u16, request: str) -> str needs { std.sys.Net } fails
 }
 
 test "private relay access preserves TLS" {
-    assert !dial_config("").allow_private_ips
-    assert !dial_config("true").allow_private_ips
-    assert dial_config("1").allow_private_ips
-    assert !dial_config("1").allow_insecure
+    assert dial_config().allow_private_ips
+    assert !dial_config().allow_insecure
 }
 
 test "idle deadline advances only on inbound activity" {

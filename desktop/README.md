@@ -51,7 +51,7 @@ For automatic startup with a manual archive installation only, install [com.hisb
 
 ## Connect a phone
 
-For a relay resolving to a private LAN or VPN address, set `NOTIQ_ALLOW_PRIVATE_IPS=1` for `pair` and `daemon`. Include the setting in the daemon environment via a systemd user service override, `~/.homebrew/services/notiq.env` followed by a service restart, or the manual LaunchAgent's `EnvironmentVariables`. Use a hostname covered by a trusted TLS certificate. The opt-in only changes address filtering.
+The desktop supports relays on private LANs and VPNs by default. Use a relay hostname covered by a trusted TLS certificate.
 
 1. Run `notiq doctor` to check platform services. On macOS, Accessibility may fail this check until you start the daemon and grant access. Use `notiq demo` to try a synthetic code in a simulated terminal field without pairing.
 2. Set up the relay. Run `notiq pair` in a private terminal and enter the relay hostname. The QR contains credentials and expires in two minutes. Keep the whole QR visible and private.

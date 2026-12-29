@@ -30,14 +30,14 @@ needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { http.
     ""
 }
 
-fn dial_config(opt_in: str) -> http.WsDialConfig {
-    http.WsDialConfig { allow_private_ips: opt_in == "1" }
+fn dial_config() -> http.WsDialConfig {
+    http.WsDialConfig { allow_private_ips: true }
 }
 
 fn connect(config: Config) -> http.WsConn
-needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.sys.Env }
+needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
 fails { http.WsConnError } {
-    http.WsConn.connect("wss://${config.host}/v1/receive", [("Authorization", "Bearer ${config.mailbox}")], .None, dial_config(std.sys.Env.var("NOTIQ_ALLOW_PRIVATE_IPS") ?? ""))?
+    http.WsConn.connect("wss://${config.host}/v1/receive", [("Authorization", "Bearer ${config.mailbox}")], .None, dial_config())?
 }
 
 fn pair_proof(key: str, frame: str) -> str {
