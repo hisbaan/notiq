@@ -13,8 +13,14 @@ security import "$RUNNER_TEMP/notiq.p12" -k "$keychain" -P "$P12_PASSWORD" -T /u
 rm "$RUNNER_TEMP/notiq.p12"
 security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain"
 
-# Include self-signed identities, which are omitted by find-identity -v.
-identity=$(security find-identity -p codesigning "$keychain" | awk '/^[[:space:]]*[0-9]+\)/ {print $2}' | sort -u)
-[[ "$identity" =~ ^[0-9A-Fa-f]{40}$ ]] || { echo "Expected one macOS signing identity" >&2; exit 1; }
+# Only trust the pinned public certificate for signing on this ephemeral runner.
+identity=$(cat .github/macos-signing.sha1)
+cert="$RUNNER_TEMP/notiq.pem"
+security find-certificate -c "Notiq macOS Signing" -p "$keychain" > "$cert"
+actual=$(openssl x509 -in "$cert" -noout -fingerprint -sha1 | cut -d= -f2 | tr -d :)
+[[ "$actual" == "$identity" ]] || { echo "Unexpected signing certificate" >&2; exit 1; }
+security list-keychains -d user -s "$keychain" "$HOME/Library/Keychains/login.keychain-db"
+sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$cert"
+security find-identity -v -p codesigning "$keychain" | grep -F "$identity"
 echo "MACOS_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
 echo "MACOS_KEYCHAIN=$keychain" >> "$GITHUB_ENV"

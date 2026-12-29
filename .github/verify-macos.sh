@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Pin the original certificate independently of the imported Actions secret.
-fingerprint=C758BD0593F075C017817912A8623A9779E4F085
+fingerprint=$(cat .github/macos-signing.sha1)
 app=build/Notiq.app
 id=com.hisbaan.notiq
 codesign --verify --strict -R="identifier \"$id\" and certificate leaf = H\"$fingerprint\"" "$app"

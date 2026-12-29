@@ -41,7 +41,7 @@ For local signing, export those three credentials and set `NOTIQ_KEYSTORE` to th
 ### macOS signing
 
 Releases and canaries sign the bundled library and app with a dedicated self-signed identity. Local builds and artifact-only runs default to ad-hoc signing. To use an existing identity locally, run `make package/desktop MACOS_SIGN_IDENTITY="<certificate fingerprint>"`.
-The macOS job verifies the app and library against the certificate pinned in [verify-macos.sh](.github/verify-macos.sh), checks `notiq --version` and records the designated requirement and CDHash in the run summary. Update the pin when intentionally changing the certificate.
+The macOS job verifies the app and library against the certificate pinned in [macos-signing.sha1](.github/macos-signing.sha1), checks `notiq --version` and records the designated requirement and CDHash in the run summary. Update the pin when intentionally changing the certificate.
 
 Keep the original macOS PKCS#12 file and password backed up separately from the Android keystore. To restore the Actions secrets from the backup directory, run
 
