@@ -79,6 +79,8 @@ internal fun pairingRecords(values: Map<String, *>): Map<String, String> =
 
 private fun alias(id: String) = "notiq-desktop-v1-$id"
 
+enum class PairingStep { CHECK, SEND, CONFIRM, SAVE }
+
 class DesktopSync(private val app: NotiqApp) {
     private val prefs = app.getSharedPreferences("desktop", 0)
     private val state = MutableStateFlow<List<PairedDesktop>?>(null)
@@ -106,7 +108,7 @@ class DesktopSync(private val app: NotiqApp) {
     }
 
     // Caller runs on IO. The one-time QR key wraps an independent phone-generated key.
-    suspend fun pair(qr: String) {
+    suspend fun pair(qr: String, progress: suspend (PairingStep) -> Unit) {
         val parts = qr.split(" ")
         require(parts.size == 5 && parts[0] == "notiq2")
         val (_, host, token, bootstrap, expiry) = parts
@@ -115,10 +117,13 @@ class DesktopSync(private val app: NotiqApp) {
         require(expiry.toLong() - System.currentTimeMillis() in 1..120000)
         val key = ByteArray(32).also { SecureRandom().nextBytes(it) }.encode()
         val frame = seal(SecretKeySpec(bootstrap.decode(), "AES"), "pair $key")
+        progress(PairingStep.SEND)
         post(host, token, frame)
+        progress(PairingStep.CONFIRM)
         awaitConfirmation(pairProof(key, frame), expiry.toLong()) {
             request(host, token, "confirmation", null)
         }
+        progress(PairingStep.SAVE)
         save(host, token, key)
     }
 

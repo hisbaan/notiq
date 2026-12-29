@@ -29,4 +29,6 @@ Diagnostics can contain private message text and codes, including notifications 
 
 ## Recover desktop sync
 
+On Android 17 or later, if the relay is on your LAN, open **Settings → Desktop sync → Allow local network access** and grant **Nearby devices**. This also enables delivery for existing pairings. Public relays work without this permission.
+
 Android excludes the encrypted pairing preferences from cloud backup and device transfer. Settings checks the record against the device's Keystore key. If the record cannot be decrypted, sending stops and Settings offers **Unpair**. Remove the pairing on both devices and scan a fresh QR to reconnect.
