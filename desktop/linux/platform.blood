@@ -205,6 +205,8 @@ test "private GTK field" {
 layer Local: desktop.Platform needs { Native, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
     let state: std.cell.Cell<Surface> = std.cell.Cell.new(Surface {})
 
+    fn accessibility() -> str { "unsupported" }
+
     fn doctor() -> bool fails { std.sys.IoError } {
         let compositor = desktop.run_tool("hyprctl", ["version"])
         let notify = desktop.run_tool("notify-send", ["--version"]) &&

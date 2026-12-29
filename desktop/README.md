@@ -39,6 +39,8 @@ After [pairing](#connect-a-phone), run `brew services start notiq` without sudo 
 
 At startup the daemon asks macOS for Accessibility access so it can fill the focused field. Enable **Notiq** in **System Settings → Privacy & Security → Accessibility**. If it isn't listed, run `open -R "$(brew --prefix notiq)/libexec/Notiq.app"` and drag the selected app from Finder into the list. Switching from an ad-hoc build to a self-signed release may require granting access again.
 
+Run `notiq doctor` to see the installed app’s version, signer, code directory hash (CDHash) and notification settings. It asks the running daemon to check its own Accessibility access without prompting. The command exits successfully only when the daemon reports `granted`. If access is `unknown`, check the daemon line. After upgrading an older daemon, run `brew services restart notiq` and check again.
+
 For an archive installation, install `qrencode` with Homebrew. Source builds also require Xcode Command Line Tools and Homebrew `openssl@3`. The archive bundles libcrypto.
 
 If installing manually, place `Notiq.app` in `/Applications`. Use `/Applications/Notiq.app/Contents/MacOS/notiq` for the commands below.

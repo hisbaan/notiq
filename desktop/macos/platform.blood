@@ -6,6 +6,7 @@ struct Point { x: f64, y: f64 }
 struct Rect { x: f64, y: f64, w: f64, h: f64 }
 
 extern service Native {
+    fn print_identity() = "notiq_print_identity"
     fn print_version() = "notiq_print_version"
     fn request_accessibility() = "notiq_request_accessibility"
     fn start_notifications() = "notiq_notifications_start"
@@ -185,12 +186,22 @@ fn platform(mut ui: Surface, mut session: desktop.Session, activate: bool) -> bo
     false
 }
 
-layer Local: desktop.Platform needs { Native, std.sys.Clock, std.sys.Stdio } {
+layer Local: desktop.Platform needs { Native, std.sys.Clock, std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.Env } {
     let state: std.cell.Cell<Surface> = std.cell.Cell.new(Surface {})
 
+    fn accessibility() -> str {
+        if Native.trusted() != 0 { "granted" } else { "denied" }
+    }
+
     fn doctor() -> bool fails { std.sys.IoError } {
-        let trusted = Native.trusted() != 0
-        desktop.report("Accessibility", trusted)?
+        Native.print_identity()
+        let access = desktop.daemon_accessibility()
+        let daemon = if access.is_empty() { "unreachable" }
+            else if access == "unresponsive" { "no response" }
+            else if access == "unsupported" { "running (restart to update)" }
+            else { "running" }
+        let permission = if access == "granted" || access == "denied" { access.clone() } else { "unknown" }
+        std.sys.Stdio.write_out("Daemon         $daemon\nAccessibility  $permission\n")?
         let status = match Native.notification_status() {
             0 => "unavailable outside Notiq.app"
             1 => "permission not requested yet (run notiq demo)"
@@ -200,7 +211,7 @@ layer Local: desktop.Platform needs { Native, std.sys.Clock, std.sys.Stdio } {
             _ => "settings query timed out"
         }
         std.sys.Stdio.write_out("Notifications  $status\n")?
-        trusted
+        access == "granted"
     }
 
     fn notify(demo: bool) -> bool {

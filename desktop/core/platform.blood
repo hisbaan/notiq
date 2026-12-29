@@ -2,6 +2,7 @@ namespace desktop
 
 /// Each application owns its native handles in the layer providing this service.
 pub service Platform {
+    fn accessibility() -> str
     fn doctor() -> bool fails { std.sys.IoError }
     fn notify(demo: bool) -> bool
     fn load_secret() -> str

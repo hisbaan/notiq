@@ -1,12 +1,55 @@
 namespace desktop
 
-fn command(path: str, name: str) -> str needs { std.sys.Unix, std.sys.Net } {
+fn command(path: str, name: str) -> str needs { std.sys.Unix, std.sys.Net, std.sys.Clock } {
     let fd = try { std.sys.Unix.connect(path)? } catch { std.sys.IoError { .. } => return "" }
     defer { std.sys.Net.close(move fd) ?? () }
     try { std.sys.Net.send(fd, name)? } catch { std.sys.IoError { .. } => return "" }
+    if name == "accessibility" { return accessibility_reply(fd) }
     let data = std.bytes.Bytes.new()
     let _ = std.sys.Net.recv_upto(fd, mut data, 256) ?? 0
     data.to_str() ?? ""
+}
+
+// A reconnect can stall the daemon. Bound diagnostics without changing fill or unpair.
+fn accessibility_reply(fd: std.os.Fd) -> str needs { std.sys.Net, std.sys.Clock } {
+    try { std.sys.Net.set_nonblocking(fd, true)? } catch { _ => return "unresponsive" }
+    let data = std.bytes.Bytes.new()
+    for i in 0..100 {
+        try {
+            if std.sys.Net.recv_upto(fd, mut data, 32)? == 0 {
+                let reply = data.to_str() ?? ""
+                if reply == "granted" || reply == "denied" || reply == "unsupported" { return reply }
+                return "unresponsive"
+            }
+            if data.len() > 32 { return "unresponsive" }
+        } catch {
+            std.sys.IoError { kind: .WouldBlock, .. } => std.sys.Clock.sleep(std.time.Duration { ns: 20000000 })
+            _ => return "unresponsive"
+        }
+    }
+    "unresponsive"
+}
+
+test "daemon Accessibility distinguishes old, denied, granted and unresponsive services" {
+    provide { std.sys.Unix.Live, std.sys.Net.Live, std.sys.Clock.Fixed } {
+        for reply in ["granted", "denied", "unsupported", "invalid", ""] {
+            let (client, server) = std.sys.Unix.pair()?
+            defer std.sys.Net.close_quiet(move client)
+            defer std.sys.Net.close_quiet(move server)
+            if !reply.is_empty() {
+                std.sys.Net.send(server, reply)?
+                std.sys.Net.shutdown_write(server)?
+            }
+            let result = accessibility_reply(client)
+            if reply == "invalid" || reply.is_empty() { assert result == "unresponsive" }
+            else { assert result == reply }
+        }
+    }
+}
+
+pub fn daemon_accessibility() -> str needs { std.sys.Unix, std.sys.Net, std.sys.Clock, std.sys.Env } {
+    let .Some(home) = std.sys.Env.var("HOME") else { return "" }
+    command("$home/.local/state/notiq/control", "accessibility")
 }
 
 struct Agent {
@@ -72,6 +115,8 @@ needs { std.sys.Net, std.sys.Clock, Platform } {
     let name = data.to_str() ?? ""
     let result = if name == "status" {
         if online { "online $status" } else { "offline $status (retrying: ${agent.failure})" }
+    } else if name == "accessibility" {
+        Platform.accessibility()
     } else if name == "fill" {
         if Platform.poll(mut agent.session, true) { "filled" }
         else { fill_failure(status, online, pending(agent.session)) }

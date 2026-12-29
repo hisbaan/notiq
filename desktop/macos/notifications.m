@@ -1,5 +1,6 @@
 #import <ApplicationServices/ApplicationServices.h>
 #import <Foundation/Foundation.h>
+#import <Security/Security.h>
 #import <UserNotifications/UserNotifications.h>
 #import <dispatch/dispatch.h>
 #include <stdio.h>
@@ -42,10 +43,46 @@ static void authorize(UNUserNotificationCenter *notifications, void (^completion
     }];
 }
 
+static NSString *version(void) {
+    return NSBundle.mainBundle.infoDictionary[@"NotiqVersion"] ?: @"development";
+}
+
 void notiq_print_version(void) {
     @autoreleasepool {
-        NSString *version = NSBundle.mainBundle.infoDictionary[@"NotiqVersion"] ?: @"development";
-        printf("Notiq %s\n", version.UTF8String);
+        printf("Notiq %s\n", version().UTF8String);
+    }
+}
+
+static NSDictionary *signingInfo(void) {
+    SecCodeRef code = NULL;
+    if (SecCodeCopySelf(kSecCSDefaultFlags, &code) != errSecSuccess) return nil;
+    CFDictionaryRef info = NULL;
+    OSStatus status = SecCodeCopySigningInformation(code, kSecCSSigningInformation, &info);
+    CFRelease(code);
+    return status == errSecSuccess ? CFBridgingRelease(info) : nil;
+}
+
+void notiq_print_identity(void) {
+    @autoreleasepool {
+        NSDictionary *info = signingInfo();
+        NSArray *certificates = info[(__bridge NSString *)kSecCodeInfoCertificates];
+        NSString *signer = nil;
+        if (certificates.count) {
+            SecCertificateRef leaf = (__bridge SecCertificateRef)certificates.firstObject;
+            signer = CFBridgingRelease(SecCertificateCopySubjectSummary(leaf));
+        } else if ([info[(__bridge NSString *)kSecCodeInfoFlags] unsignedIntValue] & kSecCodeSignatureAdhoc) {
+            signer = @"ad hoc";
+        }
+        printf("Version        %s\n", version().UTF8String);
+        printf("Signing        %s\n", (signer ?: @"unavailable").UTF8String);
+        NSData *hash = info[(__bridge NSString *)kSecCodeInfoUnique];
+        if (hash.length) {
+            const unsigned char *bytes = hash.bytes;
+            printf("CDHash         ");
+            for (NSUInteger i = 0; i < hash.length; i++) printf("%02x", bytes[i]);
+            printf("\n");
+        }
+        fflush(stdout);
     }
 }
 

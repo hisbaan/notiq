@@ -20,6 +20,18 @@ fi
 actual=$("$app/Contents/MacOS/notiq" --version)
 [[ "$actual" == "Notiq $version ($(git rev-parse --short=7 HEAD))" ]] || { echo "Unexpected version: $actual" >&2; exit 1; }
 [[ $(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist") == "$GITHUB_RUN_NUMBER" ]] || { echo "Incorrect bundle version" >&2; exit 1; }
+# A fresh runner has no paired daemon. Doctor must still identify the signed
+# app and report unknown access without prompting or consulting the CLI's grant.
+status=0
+doctor=$(HOME="$RUNNER_TEMP" "$app/Contents/MacOS/notiq" doctor) || status=$?
+printf '%s\n' "$doctor"
+[[ "$status" == 1 ]] || { echo "Expected doctor to report no daemon" >&2; exit 1; }
+grep -Fxq "Version        ${actual#Notiq }" <<< "$doctor"
+grep -Fxq "Signing        Notiq macOS Signing" <<< "$doctor"
+grep -Fxq "CDHash         $cdhash" <<< "$doctor"
+grep -Fxq "Daemon         unreachable" <<< "$doctor"
+grep -Fxq "Accessibility  unknown" <<< "$doctor"
+
 {
     echo "### $actual"
     echo '~~~'
