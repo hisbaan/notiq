@@ -127,7 +127,6 @@
           packages = [
             androidSdk
             pkgs.jdk17
-            pkgs.gradle
           ];
 
           ANDROID_HOME = sdkRoot;
