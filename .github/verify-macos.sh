@@ -8,18 +8,18 @@ id=com.hisbaan.notiq
 codesign --verify --strict -R="identifier \"$id\" and certificate leaf = H\"$fingerprint\"" "$app"
 codesign --verify -R="certificate leaf = H\"$fingerprint\"" "$app/Contents/Frameworks/libcrypto.3.dylib"
 requirement=$(codesign -d -r- "$app" 2>&1 | sed -n 's/^designated => //p')
-[[ "$requirement" == *"$id"* && "$requirement" != *cdhash* ]]
+[[ "$requirement" == *"$id"* && "$requirement" != *cdhash* ]] || { echo "Unexpected requirement: $requirement" >&2; exit 1; }
 grep -Fiq "$fingerprint" <<< "$requirement"
-cdhash=$(codesign -dvv "$app" 2>&1 | sed -n 's/^CDHash=//p')
-[[ "$cdhash" =~ ^[[:xdigit:]]{40}$ ]]
+cdhash=$(codesign -d --verbose=4 "$app" 2>&1 | sed -n 's/^CDHash=//p')
+printf '%s\n' "$cdhash" | grep -Eq '^[[:xdigit:]]{40}$' || { echo "Missing or invalid CDHash" >&2; exit 1; }
 
 version=${TAG#v}
 if [[ "$TAG" == canary-* ]]; then
     version="0.0.$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"
 fi
 actual=$("$app/Contents/MacOS/notiq" --version)
-[[ "$actual" == "Notiq $version ($(git rev-parse --short=7 HEAD))" ]]
-[[ $(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist") == "$GITHUB_RUN_NUMBER" ]]
+[[ "$actual" == "Notiq $version ($(git rev-parse --short=7 HEAD))" ]] || { echo "Unexpected version: $actual" >&2; exit 1; }
+[[ $(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist") == "$GITHUB_RUN_NUMBER" ]] || { echo "Incorrect bundle version" >&2; exit 1; }
 {
     echo "### $actual"
     echo '~~~'
