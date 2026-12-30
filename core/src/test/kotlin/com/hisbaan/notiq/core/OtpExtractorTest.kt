@@ -103,6 +103,20 @@ class OtpExtractorTest {
     }
 
     @Test
+    fun `Bambu Lab Gmail preview skips the numeric username`() {
+        val preview = """
+            Bambu Lab
+            Your Bambu Lab verification code
+            Account Verification
+            Hi user_123456789,
+            We received a request to verify your identity for your Bambu Lab account.
+            To continue, please enter the verification code below:
+        """.trimIndent()
+        assertNull(code(preview))
+        assertEquals("482913", code("$preview\n482913\nThis code is valid for 10 minutes. For your security, please do not share this code with"))
+    }
+
+    @Test
     fun `email bodies`() {
         assertEquals(
             "482913",

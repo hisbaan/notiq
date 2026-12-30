@@ -28,6 +28,16 @@ class DesktopSyncTest {
         assertEquals(File("../protocol/vector.txt").readText().trim(), encodeFrame(cipher, event))
     }
 
+    @Test fun deliveryDiagnosticsUseWireDigestAndSafeFailureLabels() {
+        assertEquals("c824e10e40c1", deliveryId(File("../protocol/vector.txt").readText().trim()))
+        assertEquals("HTTP 429", deliveryFailure(RelayStatus(429)))
+        assertEquals("DNS lookup failed", deliveryFailure(java.net.UnknownHostException("private.example")))
+        assertEquals("timeout", deliveryFailure(java.net.SocketTimeoutException(event)))
+        assertEquals("TLS failed", deliveryFailure(javax.net.ssl.SSLException(event)))
+        assertEquals("network error", deliveryFailure(java.io.IOException(event)))
+        assertEquals("local error", deliveryFailure(IllegalStateException(event)))
+    }
+
     @Test fun independentEventsUseFreshNonces() {
         assertNotEquals(seal(key, event), seal(key, event))
     }

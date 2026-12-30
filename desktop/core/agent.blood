@@ -52,11 +52,22 @@ pub fn daemon_accessibility() -> str needs { std.sys.Unix, std.sys.Net, std.sys.
     command("$home/.local/state/notiq/control", "accessibility")
 }
 
+// Hash the randomized wire frame, never the code or mailbox.
+fn delivery_id(frame: str) -> str {
+    let digest = std.enc.hex_32(std.crypto.sha256(frame))
+    digest[0..12].clone()
+}
+
+test "delivery ID matches the Android wire fixture" {
+    assert delivery_id("AAECAwQFBgcICQoLNWe1fqyTpzu8dqe7gdlIXbPmtwTAW29NClTRsL0blGpUxezLsX8P5hDuLGM") == "c824e10e40c1"
+}
+
 struct Agent {
     session: Session = Session {}
     stop: bool = false
     previous: u64 = 0
     failure: str = ""
+    last_delivery: str = ""
 }
 
 fn fill_failure(status: str, online: bool, still_pending: bool) -> str {
@@ -114,7 +125,8 @@ needs { std.sys.Net, std.sys.Clock, Platform } {
     }
     let name = data.to_str() ?? ""
     let result = if name == "status" {
-        if online { "online $status" } else { "offline $status (retrying: ${agent.failure})" }
+        let state = if online { "online $status" } else { "offline $status (retrying: ${agent.failure})" }
+        if agent.last_delivery.is_empty() { state.clone() } else { "$state\n${agent.last_delivery}" }
     } else if name == "accessibility" {
         Platform.accessibility()
     } else if name == "fill" {
@@ -146,11 +158,13 @@ fn fresh(dir: str, frame: str) -> bool needs { std.sys.Fs, std.sys.Clock } fails
 }
 
 fn online(mut agent: Agent, listener: std.os.Fd, dir: str, config: Config) -> str
-needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.sys.Env, std.sys.Fs, Platform, Crypto }
+needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.sys.Env, std.sys.Fs, std.sys.Stdio, Platform, Crypto }
 fails { http.WsConnError, std.sys.IoError } {
     let ws = connect(config)?
     defer http.WsConn.abort(move ws)
     if receive(mut ws, deadline())? != "ready" { return "relay not ready" }
+    agent.failure = ""
+    std.sys.Stdio.eprintln("relay connected")
     pump(mut agent, listener, dir, config, mut ws)?
 }
 
@@ -161,7 +175,7 @@ fn live(last: u64, now: u64, last_ms: u64, now_ms: u64) -> bool {
 }
 
 fn pump(mut agent: Agent, listener: std.os.Fd, dir: str, config: Config, mut ws: http.WsConn) -> str
-needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, Platform, Crypto }
+needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Stdio, Platform, Crypto }
 fails { http.WsConnError, std.sys.IoError } {
     let last = std.sys.Clock.now()
     let last_ms = wall_ms()
@@ -187,13 +201,26 @@ fails { http.WsConnError, std.sys.IoError } {
             _ => continue
         }
         let message = open_frame(config.key, frame)
-        if message.starts_with("receive ") && fresh(dir, frame)? {
+        let trace = delivery_id(frame)
+        agent.last_delivery = "delivery=$trace received"
+        std.sys.Stdio.eprintln(agent.last_delivery)
+        let outcome = if !message.starts_with("receive ") { "invalid frame" }
+        else if !fresh(dir, frame)? { "replay" }
+        else {
             let now = wall_ms()
             check_activity(mut agent, now)
             let result = handle(mut agent.session, message, now)
-            if result == "notify" { let _ = Platform.notify(false) }
+            if result == "notify" {
+                if Platform.notify(false) { "notification requested" } else { "notification failed" }
+            } else if result == "paused" { "paused" }
+            else if result == "ambiguous" { "multiple codes" }
+            else { "invalid or expired" }
         }
+        agent.last_delivery = "delivery=$trace $outcome"
+        std.sys.Stdio.eprintln(agent.last_delivery)
         ws.send_text("ack", deadline())?
+        agent.last_delivery.push(" (ack sent)")
+        std.sys.Stdio.eprintln("delivery=$trace ack sent")
     }
     "stopped"
 }
@@ -260,6 +287,7 @@ fails { std.sys.IoError } {
             std.sys.IoError { .. } => "local I/O"
             err => relay_error(err)
         }
+        if reason != agent.failure { std.sys.Stdio.eprintln("relay disconnected: $reason") }
         agent.failure = reason
         // Retry immediately after a long session or sleep, but pace fast failures.
         for i in 0..30 {

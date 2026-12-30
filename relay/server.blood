@@ -1,5 +1,15 @@
 namespace relay
 
+// Hash the randomized wire frame, never the code or mailbox.
+fn delivery_id(frame: str) -> str {
+    let digest = std.enc.hex_32(std.crypto.sha256(frame))
+    digest[0..12].clone()
+}
+
+test "delivery ID matches the Android wire fixture" {
+    assert delivery_id("AAECAwQFBgcICQoLNWe1fqyTpzu8dqe7gdlIXbPmtwTAW29NClTRsL0blGpUxezLsX8P5hDuLGM") == "c824e10e40c1"
+}
+
 struct Slot {
     id: str = ""
     occupied: bool = false
@@ -30,6 +40,13 @@ fn locate(mut slots: Vec<Slot>, id: str) -> Option<u64> {
     }
     slots[free].id = id.clone()
     .Some(free)
+}
+
+// Every dispatch can prune expired entries, including between periodic sweeps.
+fn log_expired(box: Mailbox, time: u64) needs { std.sys.Stdio } {
+    for entry in box.queue {
+        if entry.expires <= time { std.sys.Stdio.eprintln("delivery=${delivery_id(entry.payload)} expired") }
+    }
 }
 
 fn expire(mut slot: Slot, time: u64) {
@@ -67,7 +84,7 @@ fn respond(fd: std.os.Fd, status: str) -> bool needs { std.sys.Net } fails { std
 
 // A partial request yields to other clients until its two-second deadline.
 fn request(mut slots: Vec<Slot>, mut client: Client, fd: std.os.Fd) -> bool
-needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+needs { std.sys.Net, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
     let n = try { std.sys.Net.recv_upto(fd, mut client.buf, 8192)? } catch {
         std.sys.IoError { kind: .WouldBlock, .. } => return true
         _ => ?
@@ -101,8 +118,16 @@ needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
                 return respond(fd, "400 Bad Request")?
             }
         }
-        let .Some(i) = locate(mut slots, id[1]) else { return respond(fd, "503 Service Unavailable")? }
-        let result = dispatch(mut slots[i].box, "post $body", now())
+        let trace = delivery_id(body)
+        let .Some(i) = locate(mut slots, id[1]) else {
+            std.sys.Stdio.eprintln("delivery=$trace post=503")
+            return respond(fd, "503 Service Unavailable")?
+        }
+        let time = now()
+        log_expired(slots[i].box, time)
+        let result = dispatch(mut slots[i].box, "post $body", time)
+        let status = if result == "ok" { "204" } else { "429" }
+        std.sys.Stdio.eprintln("delivery=$trace post=$status reader=${slots[i].occupied}")
         return respond(fd, if result == "ok" { "204 No Content" } else { "429 Too Many Requests" })?
     }
     if path != "/v1/receive" || !h.upgrade || !(h.method is .Get) {
@@ -120,6 +145,7 @@ needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
     if readers >= 224 { return respond(fd, "503 Service Unavailable")? }
     std.sys.Net.send(fd, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: $accept\r\n\r\n")?
     send_frame(fd, 1, "ready")?
+    std.sys.Stdio.eprintln("reader connected")
     slots[i].occupied = true
     client.slot = .Some(i)
     client.buf = std.bytes.Bytes.new()
@@ -134,11 +160,14 @@ fn send_frame(fd: std.os.Fd, op: u8, text: str) needs { std.sys.Net } fails { st
 }
 
 fn stream(mut slot: Slot, mut client: Client, fd: std.os.Fd) -> bool
-needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+needs { std.sys.Net, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
     if client.pending.is_empty() && !slot.box.queue.is_empty() {
-        let item = dispatch(mut slot.box, "get", now())
+        let time = now()
+        log_expired(slot.box, time)
+        let item = dispatch(mut slot.box, "get", time)
         if item != "empty" {
             send_frame(fd, 1, item)?
+            std.sys.Stdio.eprintln("delivery=${delivery_id(item)} sent")
             client.pending = item
             client.deadline = now() + 10000
         }
@@ -175,7 +204,10 @@ needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
             if client.pending.is_empty() { return false }
             let fields = text.split(" ")
             if text != "ack" && !(fields.len() == 2 && fields[0] == "confirm" && token(fields[1])) { return false }
-            if dispatch(mut slot.box, "ack ${client.pending}", now()) != "ok" { return false }
+            let time = now()
+            log_expired(slot.box, time)
+            if dispatch(mut slot.box, "ack ${client.pending}", time) != "ok" { return false }
+            std.sys.Stdio.eprintln("delivery=${delivery_id(client.pending)} acknowledged")
             if text != "ack" {
                 slot.proof = fields[1].clone()
                 slot.proof_until = now() + 120000
@@ -189,14 +221,17 @@ needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
     }
 }
 
-fn serve(listener: std.os.Fd) needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+fn serve(listener: std.os.Fd) needs { std.sys.Net, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
     let slots: Vec<Slot> = []
     let clients: Vec<Client> = []
     let sweep = now()
     while true {
         let time = now()
         if time >= sweep {
-            for i in 0..slots.len() { expire(mut slots[i], time) }
+            for i in 0..slots.len() {
+                log_expired(slots[i].box, time)
+                expire(mut slots[i], time)
+            }
             sweep = time + 1000
         }
         // Bound both simultaneous sockets and new connections per tick.
@@ -219,7 +254,12 @@ fn serve(listener: std.os.Fd) needs { std.sys.Net, std.sys.Clock } fails { std.s
                 i += 1
             } else {
                 std.sys.Net.close(move fd) ?? ()
-                if clients[i].slot is .Some(index) { slots[index].occupied = false }
+                if clients[i].slot is .Some(index) {
+                    slots[index].occupied = false
+                    if !clients[i].pending.is_empty() {
+                        std.sys.Stdio.eprintln("delivery=${delivery_id(clients[i].pending)} disconnected before ack")
+                    } else { std.sys.Stdio.eprintln("reader disconnected") }
+                }
                 let last = clients.pop() ?? break
                 if i < clients.len() { clients[i] = last }
             }

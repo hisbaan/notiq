@@ -41,3 +41,11 @@ Encode the concatenation of a 12-byte nonce, AES-256-GCM ciphertext and a 16-byt
 The desktop rejects future timestamps and codes at least two minutes old. It stores SHA-256 digests of encoded event bodies with expiry times for replay suppression. Subsequent deliveries prune expired records. The replay file contains neither plaintext nor event bodies.
 
 The [shared test vector](vector.txt) uses key bytes 0 through 31, nonce bytes 0 through 11 and plaintext `receive 1700000000000 012345`. These fixed values are for tests only.
+
+## Tracing a missed delivery
+
+1. In Android **Diagnostics**, find the desktop number and the `delivery=` ID near the notification time. Each paired desktop gets its own ID. Retries reuse it. HTTP 204 means the relay accepted the submission.
+2. Search the relay's stderr for that ID, for example with `docker logs notiq-relay 2>&1 | grep -F 'delivery=c824e10e40c1'`. The example uses the test vector. `reader=false` means no desktop was connected at submission time. Look for a later send, disconnect, expiry or acknowledgement.
+3. Run `notiq status` on the desktop for the most recent delivery since daemon startup. The daemon also writes connection changes, delivery outcomes and acknowledgement attempts to stderr. A desktop can acknowledge a discarded message. A successful notification request does not guarantee the OS displayed a banner.
+
+The ID is the first 12 lowercase hex characters of SHA-256 over the exact base64url encrypted frame. It is diagnostic metadata and has no role in authentication. The delivery records omit codes, frames, mailbox IDs, keys and addresses. Logs can still reveal timing and link events across devices. Share only the relevant delivery lines. Android's full Diagnostics export also contains notification text and codes.

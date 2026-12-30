@@ -25,7 +25,12 @@ class CodePipeline(private val app: NotiqApp) {
         // Settings may still be loading when the listener starts the process.
         app.scope.launch {
             val settings = app.settings.current()
-            if (!notification.test && !settings.sources.accepts(notification.packageName, notification.sensitive)) return@launch
+            if (!notification.test && !settings.sources.accepts(notification.packageName, notification.sensitive)) {
+                if (notification.code != null) {
+                    app.diagnostics.event("Ignored code from ${notification.app} due to source settings")
+                }
+                return@launch
+            }
             if (notification.redacted) {
                 app.access.onRedacted(notification)
                 return@launch

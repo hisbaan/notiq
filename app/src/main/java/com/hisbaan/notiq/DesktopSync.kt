@@ -16,6 +16,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 import javax.net.ssl.HttpsURLConnection
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -81,6 +82,22 @@ private fun alias(id: String) = "notiq-desktop-v1-$id"
 
 enum class PairingStep { CHECK, SEND, CONFIRM, SAVE }
 
+// Only fingerprint the randomized encrypted frame, never the code or pairing credentials.
+internal fun deliveryId(frame: String): String =
+    MessageDigest.getInstance("SHA-256").digest(frame.toByteArray()).take(6).joinToString("") { "%02x".format(it) }
+
+internal class RelayStatus(val status: Int) : java.io.IOException()
+
+// Exception messages may include URLs, addresses or server-supplied text.
+internal fun deliveryFailure(error: Exception): String = when (error) {
+    is RelayStatus -> "HTTP ${error.status}"
+    is java.net.UnknownHostException -> "DNS lookup failed"
+    is java.net.SocketTimeoutException -> "timeout"
+    is javax.net.ssl.SSLException -> "TLS failed"
+    is java.io.IOException -> "network error"
+    else -> "local error"
+}
+
 class DesktopSync(private val app: NotiqApp) {
     private val prefs = app.getSharedPreferences("desktop", 0)
     private val state = MutableStateFlow<List<PairedDesktop>?>(null)
@@ -141,16 +158,43 @@ class DesktopSync(private val app: NotiqApp) {
     }
 
     fun send(code: String, at: Long) {
-        if (!code.matches(Regex("[0-9]{4,10}"))) return
-        for ((id, record) in pairingRecords(prefs.all)) {
+        val pairings = pairingRecords(prefs.all)
+        if (pairings.isEmpty()) return app.diagnostics.event("Desktop delivery skipped, no paired desktops")
+        if (!code.matches(Regex("[0-9]{4,10}"))) return app.diagnostics.event("Desktop delivery skipped, unsupported format")
+        for ((id, record) in pairings) {
             app.scope.launch(Dispatchers.IO) {
-                runCatching {
-                    val (host, token, key) = restore(id, record) ?: return@launch
-                    val body = seal(SecretKeySpec(key.decode(), "AES"), "receive $at $code")
-                    repeat(3) {
-                        if (prefs.getString(id, null) != record || System.currentTimeMillis() - at !in 0 until 120000L) return@launch
-                        if (runCatching { post(host, token, body) }.isSuccess) return@launch
-                        delay(1500L shl it)
+                val number = id.removePrefix("pair-").toLongOrNull() ?: "?"
+                fun log(event: String) {
+                    app.scope.launch { app.diagnostics.event("Desktop $number $event") }
+                }
+                val body: String
+                val host: String
+                val token: String
+                try {
+                    val fields = restore(id, record) ?: return@launch log("pairing unavailable")
+                    host = fields[0]
+                    token = fields[1]
+                    body = seal(SecretKeySpec(fields[2].decode(), "AES"), "receive $at $code")
+                } catch (e: Exception) {
+                    log("could not prepare delivery")
+                    return@launch
+                }
+                val trace = "delivery=${deliveryId(body)}"
+                repeat(3) { attempt ->
+                    if (prefs.getString(id, null) != record) return@launch log("$trace pairing changed")
+                    val age = System.currentTimeMillis() - at
+                    if (age < 0) return@launch log("$trace timestamp in future")
+                    if (age >= 120000L) return@launch log("$trace expired")
+                    val step = "$trace attempt ${attempt + 1}/3"
+                    log("$step sending")
+                    try {
+                        post(host, token, body)
+                        return@launch log("$step HTTP 204 accepted by relay")
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        log("$step ${deliveryFailure(e)}")
+                        if (attempt < 2) delay(1500L shl attempt)
                     }
                 }
             }
@@ -183,7 +227,8 @@ class DesktopSync(private val app: NotiqApp) {
             connection.requestMethod = "POST"
             connection.setFixedLengthStreamingMode(body.length)
             connection.outputStream.use { it.write(body.toByteArray()) }
-            check(connection.responseCode == 204)
+            val status = connection.responseCode
+            if (status != 204) throw RelayStatus(status)
             return null
         } finally {
             connection.disconnect()
