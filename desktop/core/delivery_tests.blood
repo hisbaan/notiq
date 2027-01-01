@@ -57,9 +57,12 @@ test "loopback delivery" {
         assert receive(mut ws, deadline())? == "confirmed"
         assert confirmation_test(port, publisher)?.ends_with(proof)
         assert confirmation_test(port, token)?.starts_with("HTTP/1.1 204 ")
+        // An ack must wake an already queued delivery without any further input.
+        // "empty" is a valid payload, even though the queue used to reserve it.
+        assert post_test(port, token, "empty")?.starts_with("HTTP/1.1 204 ")
         second.send_text("ack", deadline())?
-        assert post_test(port, token, "next")?.starts_with("HTTP/1.1 204 ")
-        assert receive(mut second, deadline())? == "next"
+        assert receive(mut second, deadline())? == "empty"
+        second.send_text("ack", deadline())?
         // A suspended client may drop the socket before acknowledging delivery.
         let dropped = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         assert post_test(port, dropped, "queued")?.starts_with("HTTP/1.1 204 ")

@@ -6,14 +6,17 @@ struct Mailbox {
     next_post: u64 = 0
 }
 
-fn dispatch(mut box: Mailbox, request: str, now: u64) -> str {
-    let live: Vec<Entry> = Vec.new()
-    for item in box.queue {
-        if item.expires > now { live.push(Entry { payload: item.payload.clone(), expires: item.expires }) }
+// All entries have the same lifetime and are appended in monotonic time order.
+fn prune(mut box: Mailbox, now: u64) {
+    while !box.queue.is_empty() && box.queue[0].expires <= now {
+        let _ = box.queue.remove(0) ?? break
     }
-    box.queue = live
+}
+
+fn dispatch(mut box: Mailbox, request: str, now: u64) -> str {
+    prune(mut box, now)
     if request == "get" {
-        if box.queue.is_empty() { return "empty" }
+        if box.queue.is_empty() { return "" }
         return box.queue[0].payload.clone()
     }
     if request == "clear" {
@@ -24,11 +27,7 @@ fn dispatch(mut box: Mailbox, request: str, now: u64) -> str {
     if parts.len() != 2 { return "bad" }
     if parts[0] == "ack" {
         if box.queue.is_empty() || box.queue[0].payload != parts[1] { return "bad" }
-        let rest: Vec<Entry> = Vec.new()
-        for i in 1..box.queue.len() {
-            rest.push(Entry { payload: box.queue[i].payload.clone(), expires: box.queue[i].expires })
-        }
-        box.queue = rest
+        let _ = box.queue.remove(0) ?? return "bad"
         return "ok"
     }
     if parts[0] != "post" || parts[1].len() > 512 || parts[1].is_empty() { return "bad" }
@@ -51,7 +50,18 @@ test "reconnect returns the same head until matched acknowledgement" {
     assert dispatch(mut box, "get", 504) == "one"
     assert dispatch(mut box, "ack one", 505) == "ok"
     assert dispatch(mut box, "get", 506) == "two"
-    assert dispatch(mut box, "get", 120501) == "empty"
+    assert dispatch(mut box, "get", 120501) == ""
+}
+
+test "expiry prunes the old prefix without dropping a newer delivery" {
+    let box = Mailbox { queue: Vec.new() }
+    assert dispatch(mut box, "post one", 0) == "ok"
+    assert dispatch(mut box, "post two", 500) == "ok"
+    assert dispatch(mut box, "post three", 1000) == "ok"
+    assert dispatch(mut box, "ack two", 120500) == "bad"
+    assert dispatch(mut box, "get", 120500) == "three"
+    assert dispatch(mut box, "ack three", 120999) == "ok"
+    assert box.queue.is_empty()
 }
 
 test "bounded mailbox and revocation" {
@@ -61,5 +71,5 @@ test "bounded mailbox and revocation" {
     }
     assert dispatch(mut box, "post overflow", 5000) == "busy"
     assert dispatch(mut box, "clear", 5001) == "ok"
-    assert dispatch(mut box, "get", 5002) == "empty"
+    assert dispatch(mut box, "get", 5002) == ""
 }
