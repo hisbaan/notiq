@@ -62,7 +62,7 @@ docker:
 	docker build --platform linux/amd64 -t notiq:local relay
 
 test:
-	./gradlew testDebugUnitTest
+	./gradlew :core:test :app:testDebugUnitTest
 	cd desktop && blood pkg fetch && blood check && blood test
 	cd relay && blood pkg fetch && blood check && blood test
 
