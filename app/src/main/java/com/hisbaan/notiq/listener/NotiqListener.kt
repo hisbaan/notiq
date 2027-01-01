@@ -19,6 +19,12 @@ class NotiqListener : NotificationListenerService() {
     /** Keys currently posted, to tell a new notification from an update to one. */
     private val posted = HashSet<String>()
 
+    // Cache a failed lookup too. Some Android versions hide this method from apps.
+    private val sensitiveMethod by lazy {
+        runCatching { Ranking::class.java.getMethod("hasSensitiveContent") }
+            .onFailure { app.diagnostics.event("Can't read hasSensitiveContent: $it") }
+            .getOrNull()
+    }
     private var sensitiveUnreadableLogged = false
 
     override fun onListenerConnected() {
@@ -58,8 +64,7 @@ class NotiqListener : NotificationListenerService() {
 
     private fun handle(sbn: StatusBarNotification, rankingMap: RankingMap?, update: Boolean) {
         if (NotificationReader.skipped(this, sbn)) return
-        val ranking = Ranking().takeIf { rankingMap?.getRanking(sbn.key, it) == true }
-        val notification = NotificationReader.read(this, sbn, update, ranking?.let(::sensitive))
+        val notification = NotificationReader.read(this, sbn, update, rankingMap?.let { sensitive(it, sbn.key) })
         app.diagnostics.add(notification)
         app.pipeline.onNotification(notification)
     }
@@ -71,13 +76,17 @@ class NotiqListener : NotificationListenerService() {
      * Ranking.hasSensitiveContent(): whether the system flagged this notification as containing
      * an OTP. A @SystemApi, so through reflection; null if hidden-API restrictions block it.
      */
-    private fun sensitive(ranking: Ranking): Boolean? =
-        runCatching { Ranking::class.java.getMethod("hasSensitiveContent").invoke(ranking) as Boolean }
+    private fun sensitive(rankings: RankingMap, key: String): Boolean? {
+        val method = sensitiveMethod ?: return null
+        val ranking = Ranking()
+        if (!rankings.getRanking(key, ranking)) return null
+        return runCatching { method.invoke(ranking) as Boolean }
             .onFailure {
                 if (!sensitiveUnreadableLogged) app.diagnostics.event("Can't read hasSensitiveContent: $it")
                 sensitiveUnreadableLogged = true
             }
             .getOrNull()
+    }
 
     companion object {
         /** The bound listener, while the system has it connected. */

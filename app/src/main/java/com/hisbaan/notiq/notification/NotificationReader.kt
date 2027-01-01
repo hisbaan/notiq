@@ -111,16 +111,12 @@ object NotificationReader {
         )
     }
 
-    /**
-     * What Android puts in place of a notification's text when it hides sensitive content from an
-     * untrusted listener. Read from the framework so it follows the system language.
-     */
+    // Cache the resource lookup, but resolve the text in the current system language.
     @SuppressLint("DiscouragedApi")
-    fun redactedText(): String {
-        val system = Resources.getSystem()
-        val id = system.getIdentifier("redacted_notification_message", "string", "android")
-        return if (id != 0) system.getString(id) else "Sensitive notification content hidden"
-    }
+    private val redactedTextId = Resources.getSystem().getIdentifier("redacted_notification_message", "string", "android")
+
+    private fun redactedText(): String =
+        if (redactedTextId != 0) Resources.getSystem().getString(redactedTextId) else "Sensitive notification content hidden"
 
     /**
      * The posting app's name, from the ApplicationInfo the builder stores (no package visibility
