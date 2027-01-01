@@ -16,6 +16,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -112,6 +113,7 @@ class MainActivity : ComponentActivity() {
                 val granting by app.grants.running.collectAsStateWithLifecycle()
                 val settings by app.settings.settings.collectAsStateWithLifecycle()
                 var screen by rememberSaveable(homeRequest) { mutableStateOf(Screen.HOME) }
+                val settingsScroll = rememberScrollState()
                 BackHandler(enabled = screen.parent != null) { screen.parent?.let { screen = it } }
                 when (screen) {
                     Screen.HOME -> key(homeRequest) {
@@ -137,7 +139,7 @@ class MainActivity : ComponentActivity() {
                             openAccessibilitySettings = ::openFillServiceSettings,
                             openTryIt = { screen = Screen.FILL_TEST },
                         )
-                        SettingsScreen(it, fill, update, onBack = { screen = Screen.HOME })
+                        SettingsScreen(it, fill, update, settingsScroll, onBack = { screen = Screen.HOME })
                     }
                     Screen.FILL_TEST -> FillTestScreen(sendTestCode = ::postTestCode, onBack = { screen = Screen.SETTINGS })
                     Screen.DIAGNOSTICS -> {

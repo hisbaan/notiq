@@ -1,5 +1,6 @@
 package com.hisbaan.notiq.ui
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material3.Button
@@ -23,8 +24,14 @@ class FillSetup(
 )
 
 @Composable
-fun SettingsScreen(settings: NotiqSettings, fill: FillSetup, update: ((NotiqSettings) -> NotiqSettings) -> Unit, onBack: () -> Unit) {
-    Page("Settings", onBack = onBack) {
+fun SettingsScreen(
+    settings: NotiqSettings,
+    fill: FillSetup,
+    update: ((NotiqSettings) -> NotiqSettings) -> Unit,
+    scrollState: ScrollState,
+    onBack: () -> Unit,
+) {
+    Page("Settings", onBack = onBack, scrollState = scrollState) {
         DesktopSettings()
         Section("When a code arrives") {
             SwitchRow("Copy it to the clipboard", settings.copyCodes) { v -> update { it.copy(copyCodes = v) } }

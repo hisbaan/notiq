@@ -48,7 +48,10 @@ fun FillTestScreen(sendTestCode: () -> Unit, onBack: () -> Unit) {
         }
         Section("One box per digit") {
             val textColor = MaterialTheme.colorScheme.onSurface.toArgb()
-            AndroidView(factory = { splitBoxes(it, BOXES, textColor) { code -> submitted = "boxes: $code" } })
+            AndroidView(
+                modifier = Modifier.fillMaxWidth(),
+                factory = { splitBoxes(it, BOXES, textColor) { code -> submitted = "boxes: $code" } },
+            )
         }
         submitted?.let { Text("Enter pressed with $it", color = MaterialTheme.colorScheme.primary) }
         Section("Not code fields") {
@@ -83,7 +86,9 @@ private fun splitBoxes(context: Context, count: Int, textColor: Int, onSubmit: (
             gravity = Gravity.CENTER
             setTextColor(textColor)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
-            layoutParams = LinearLayout.LayoutParams(dp(44), LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) }
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                if (it < count - 1) marginEnd = dp(6)
+            }
             imeOptions = EditorInfo.IME_ACTION_DONE
         }
     }
