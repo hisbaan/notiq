@@ -49,29 +49,81 @@ fn pair_proof(key: str, frame: str) -> str {
     std.enc.hex_32(mac)
 }
 
-fn pair(mut ws: http.WsConn, config: Config) -> bool
+enum PairResult { Paired, NoQr, Expired, Disconnected, InvalidKey, StoreFailed, Unconfirmed }
+
+// Report after restoring the terminal. Unconfirmed needs cleanup because the key was saved.
+fn pair_message(result: PairResult) -> str {
+    match result {
+        .Paired => "Paired. Start the service or run notiq daemon."
+        .NoQr => "Could not generate the QR. Check that qrencode is installed and on PATH."
+        .Expired => "The QR expired. Run notiq pair again and scan within two minutes."
+        .Disconnected => "The relay disconnected before pairing. Check the connection and run notiq pair again."
+        .InvalidKey => "Invalid pairing request. Run notiq pair again and scan the new QR."
+        .StoreFailed => "Could not save the pairing. Check that your desktop key store is unlocked."
+        .Unconfirmed => "Desktop key saved, but confirmation failed. Run notiq unpair and remove this desktop on Android before retrying."
+    }
+}
+
+fn pair(mut ws: http.WsConn, config: Config) -> PairResult
 needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process, Crypto, Platform }
 fails { http.WsConnError, std.sys.IoError } {
     let expires = wall_ms() + 120000
     let qr = pipe_to("qrencode", ["-t", "UTF8"], "notiq2 ${config.host} ${config.mailbox} ${config.key} $expires")
-    if qr.is_empty() { return false }
+    if qr.is_empty() || qr == "ok" { return .NoQr }
     std.sys.Stdio.write_out("\x1b[?1049hConfirm ${config.host} on your phone. QR expires in two minutes.\n$qr")?
     defer { std.sys.Stdio.write_out("\x1b[?1049l") ?? () }
     let until = std.sys.Clock.now() + 120000000000
     while wall_ms() < expires {
-        let frame = receive(mut ws, until)?
-        if frame.is_empty() { return false }
+        let frame = try { receive(mut ws, until)? } catch {
+            http.WsConnError.Transport(.Timeout {}) => return .Expired
+            _ => ?
+        }
+        if wall_ms() >= expires || std.sys.Clock.now() >= until { return .Expired }
+        if frame.is_empty() { return .Disconnected }
         let message = open_frame(config.key, frame)
         let parts = message.split(" ")
-        if parts.len() == 2 && parts[0] == "pair" && parts[1].len() == 43 && wall_ms() < expires {
+        if parts.len() == 2 && parts[0] == "pair" && parts[1].len() == 43 {
             let proof = pair_proof(parts[1], frame)
-            if proof.is_empty() || !Platform.store_secret("${config.host} ${config.mailbox} ${parts[1]}") { return false }
-            ws.send_text("confirm $proof", deadline())?
-            return receive(mut ws, deadline())? == "confirmed"
+            if proof.is_empty() { return .InvalidKey }
+            if !Platform.store_secret("${config.host} ${config.mailbox} ${parts[1]}") { return .StoreFailed }
+            if wall_ms() >= expires { return .Unconfirmed }
+            try { ws.send_text("confirm $proof", deadline())? } catch { _ => return .Unconfirmed }
+            if (receive(mut ws, deadline()) ?? "") != "confirmed" { return .Unconfirmed }
+            return .Paired
         }
         ws.send_text("ack", deadline())?
     }
-    false
+    .Expired
+}
+
+fn valid_relay(host: str) -> bool {
+    if host.is_empty() || host.len() > 253 { return false }
+    let parts = host.split(":")
+    if parts.len() > 2 || parts[0].is_empty() { return false }
+    if parts.len() == 2 {
+        if parts[1].is_empty() || parts[1].len() > 5 { return false }
+        for c in parts[1].chars() { if c < 48 || c > 57 { return false } }
+        if (std.num.parse_u16(parts[1]) ?? 0) == 0 { return false }
+    }
+    for c in parts[0].chars() {
+        if !(c >= 65 && c <= 90 || c >= 97 && c <= 122 || c >= 48 && c <= 57 || c == 45 || c == 46) { return false }
+    }
+    true
+}
+
+test "pairing accepts relay names and ports supported by the phone" {
+    assert valid_relay("relay.example")
+    assert valid_relay("my-relay.lan:8443")
+    assert valid_relay("127.0.0.1:65535")
+    for host in ["", ":443", "relay:", "relay:0", "relay:65536", "relay:abc", "relay:80:81", "https://relay", "relay/path"] {
+        assert !valid_relay(host)
+    }
+}
+
+test "pairing explains recovery after desktop storage" {
+    assert pair_message(.Unconfirmed).contains("notiq unpair")
+    assert pair_message(.Expired).contains("notiq pair")
+    assert pair_message(.NoQr).contains("qrencode")
 }
 
 fn prompt() -> Option<Config> needs { std.sys.Random, std.sys.Stdio } fails { std.sys.IoError } {
@@ -79,9 +131,9 @@ fn prompt() -> Option<Config> needs { std.sys.Random, std.sys.Stdio } fails { st
     let buf = std.bytes.Bytes.new()
     if std.sys.Stdio.read_in(mut buf)? == 0 { return .None }
     let host = (buf.to_str() ?? "").trim()
-    if host.is_empty() || host.len() > 253 { return .None }
-    for c in host.chars() {
-        if !(c >= 65 && c <= 90 || c >= 97 && c <= 122 || c >= 48 && c <= 57 || c == 45 || c == 46 || c == 58) { return .None }
+    if !valid_relay(host) {
+        std.sys.Stdio.eprintln("Enter a hostname and optional port, such as relay.example:8443. Omit the scheme and path.")
+        return .None
     }
     let mailbox = std.enc.hex_32(std.crypto.sha256(std.sys.Random.bytes(32) ?? return .None))
     let key = encode(std.sys.Random.bytes(32) ?? return .None)

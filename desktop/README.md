@@ -56,7 +56,7 @@ For automatic startup with a manual archive installation only, install [com.hisb
 The desktop supports relays on private LANs and VPNs by default. Use a relay hostname covered by a trusted TLS certificate.
 
 1. Run `notiq doctor` to check platform services. On macOS, Accessibility may fail this check until you start the daemon and grant access. Use `notiq demo` to try a synthetic code in a simulated terminal field without pairing.
-2. Set up the relay. Run `notiq pair` in a private terminal and enter the relay hostname. The QR contains credentials and expires in two minutes. Keep the whole QR visible and private.
+2. Set up the relay. Run `notiq pair` in a private terminal and enter a hostname and optional port, such as `relay.example:8443`. Omit the scheme and path. The QR contains credentials and expires in two minutes. Keep the whole QR visible and private.
 3. In Notiq on Android, open **Settings → Desktop sync → Scan desktop QR**. Check the hostname before choosing **Share codes with this desktop**. Confirm that the terminal reports success. If pairing fails on either end, remove the pairing on both devices before retrying.
 4. Start `notiq daemon` in the foreground or use the platform's startup service. Run `notiq status` from another terminal. `notiq pause` discards the pending offer and suppresses offers until `notiq resume` or a daemon restart.
 

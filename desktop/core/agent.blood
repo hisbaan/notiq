@@ -309,11 +309,21 @@ fails { std.sys.IoError } {
     if cmd == "pair" {
         if !record.is_empty() { std.sys.Stdio.eprintln("Unpair the existing phone first."); return false }
         let .Some(config) = prompt()? else { return false }
-        let ws = try { connect(config)? } catch { _ => { std.sys.Stdio.eprintln("Relay connection failed"); return false } }
+        let ws = try { connect(config)? } catch {
+            err => { std.sys.Stdio.eprintln("Relay connection failed (${relay_error(err)}). Check the relay and TLS proxy."); return false }
+        }
         defer http.WsConn.abort(move ws)
-        let ok = (receive(mut ws, deadline()) ?? "") == "ready" && (pair(mut ws, config) ?? false)
-        std.sys.Stdio.write_out(if ok { "Paired. Start notiq daemon.\n" } else { "Pairing failed.\n" })?
-        return ok
+        if (receive(mut ws, deadline()) ?? "") != "ready" {
+            std.sys.Stdio.eprintln("Relay did not send ready. Check the WebSocket proxy and relay version.")
+            return false
+        }
+        let result = try { pair(mut ws, config)? } catch {
+            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("Could not display the pairing QR in this terminal."); return false }
+            err => { std.sys.Stdio.eprintln("Pairing interrupted (${relay_error(err)}). Run notiq pair again."); return false }
+        }
+        if result is .Paired { std.sys.Stdio.write_out("${pair_message(result)}\n")?; return true }
+        std.sys.Stdio.eprintln(pair_message(result))
+        return false
     }
     let fields = record.split(" ")
     if fields.len() != 3 {
