@@ -29,6 +29,22 @@ class OtpExtractorTest {
     fun `compound and non-English keywords`() {
         assertEquals("482913", code("Ihr Bestätigungscode lautet 482913"))
         assertEquals("482913", code("Tu código de verificación es 482913"))
+        assertEquals("482913", code("Your passcodes: 482913"))
+        assertNull(code("Your barcode is 482913"))
+    }
+
+    @Test
+    fun `nearest keyword advances and ties prefer the earlier match`() {
+        assertEquals("482913", code("Code for today: 123456. Login code 482913"))
+        assertEquals("482913", code("Code 482913 code 123456"))
+        assertEquals("482913", code("Code 482913. Code 123456"))
+    }
+
+    @Test
+    fun `long unrelated runs do not hide a nearby code`() {
+        assertNull(code("x".repeat(10_000) + " 482913"))
+        assertEquals("482913", code("9".repeat(10_000) + " Verification code 482913"))
+        assertNull(code("Use code 482913 for 15% off"))
     }
 
     @Test

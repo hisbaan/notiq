@@ -8,15 +8,29 @@ package com.hisbaan.notiq.core
  */
 object OtpExtractor {
     fun extract(message: String): String? {
+        // Even an alphanumeric code needs a digit.
+        if (message.none { it.isDigit() }) return null
         val text = clean(message)
         val keywords = keywords(text)
         if (keywords.isEmpty()) return null
         if (MARKETING.containsMatchIn(text) && !STRONG.containsMatchIn(text)) return null
-        return CANDIDATE.findAll(text)
-            .mapNotNull { match -> score(text, match, keywords)?.let { match to it } }
-            .maxByOrNull { it.second }
-            ?.first
-            ?.let(::normalize)
+        // Both matches and keywords are in reading order. The nearest keyword can only
+        // move forward. Keep the earlier keyword and candidate when scores tie.
+        var nearest = 0
+        var best: MatchResult? = null
+        var bestScore = Int.MIN_VALUE
+        for (match in CANDIDATE.findAll(text)) {
+            val range = match.range
+            while (nearest < keywords.lastIndex && distance(keywords[nearest + 1], range) < distance(keywords[nearest], range)) {
+                nearest++
+            }
+            val score = score(text, match, keywords[nearest]) ?: continue
+            if (score > bestScore) {
+                bestScore = score
+                best = match
+            }
+        }
+        return best?.let(::normalize)
     }
 
     private fun keywords(text: String): List<IntRange> =
@@ -27,7 +41,10 @@ object OtpExtractor {
             .toList()
 
     /** Higher is better; null rejects the candidate. */
-    private fun score(text: String, match: MatchResult, keywords: List<IntRange>): Int? {
+    private fun score(text: String, match: MatchResult, nearest: IntRange): Int? {
+        val distance = distance(nearest, match.range)
+        if (distance > MAX_DISTANCE) return null
+
         val code = match.groupValues[1]
         val digitsOnly = code.all { it.isDigit() || it == ' ' || it == '-' }
         if (!digitsOnly && (code.none { it.isDigit() } || code.none { it.isLetter() })) return null
@@ -36,10 +53,6 @@ object OtpExtractor {
         if (LABELLED.containsMatchIn(before)) return null
         // A US zip code after the state, in an address (email footers).
         if (digitsOnly && code.length == 5 && ZIP_STATE.containsMatchIn(before)) return null
-
-        val nearest = keywords.minBy { distance(it, match.range) }
-        val distance = distance(nearest, match.range)
-        if (distance > MAX_DISTANCE) return null
 
         var score = 100 - distance
         // "code: 123456" / "code is 123456" is the most common shape.
@@ -56,7 +69,8 @@ object OtpExtractor {
      * HTML email turned into text: non-breaking and other fixed spaces between digit groups, and
      * zero-width characters (preview text padding, soft hyphens) anywhere, even inside a code.
      */
-    private fun clean(text: String): String = text.replace(INVISIBLE, "").replace(FIXED_SPACE, " ")
+    private fun clean(text: String): String =
+        if (text.all { it < '\u00A0' }) text else text.replace(INVISIBLE, "").replace(FIXED_SPACE, " ")
 
     private fun distance(keyword: IntRange, candidate: IntRange): Int = when {
         keyword.last < candidate.first -> candidate.first - keyword.last - 1
@@ -79,9 +93,11 @@ object OtpExtractor {
     )
     private val ZIP_STATE = Regex("""\b[A-Z]{2}\s$""")
 
+    // Start variable-length runs only once. Retrying at each letter or digit makes long
+    // unbroken strings quadratic, both here and in the percentage check in MARKETING.
     private val KEYWORD = Regex(
         """(?i)\b(?:otp|pin|2fa|mfa|tan|passcode|log[- ]?in|sign[- ]?in|one[- ]time)\b""" +
-            """|verif\p{L}*|authenti\p{L}*|\p{L}*code(?:s)?\b|c[óo]digo|token""",
+            """|verif\p{L}*|authenti\p{L}*|(?<!\p{L})\p{L}*codes?\b|c[óo]digo|token""",
     )
 
     /** Words the keyword regex catches that aren't about one-time codes. */
@@ -109,7 +125,7 @@ object OtpExtractor {
 
     /** Promotions, which also say "code". */
     private val MARKETING = Regex(
-        """(?i)\d+\s?% off|\b(?:sale|coupon|checkout|shop|deals?|discount|offer|promo\p{L}*)\b|\bsave \$?\d""",
+        """(?i)(?<!\d)\d+\s?% off|\b(?:sale|coupon|checkout|shop|deals?|discount|offer|promo\p{L}*)\b|\bsave \$?\d""",
     )
 
     private val YEAR = Regex("""(?:19|20)\d\d""")
