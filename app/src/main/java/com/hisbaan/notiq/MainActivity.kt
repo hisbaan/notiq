@@ -17,6 +17,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -49,6 +51,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private val app get() = application as NotiqApp
+    private var homeRequest by mutableIntStateOf(0)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == ACTION_SHOW_HOME) homeRequest++
+    }
 
     private val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         app.refreshSetup()
@@ -103,21 +111,23 @@ class MainActivity : ComponentActivity() {
                 val shizuku by app.shizuku.state.collectAsStateWithLifecycle()
                 val granting by app.grants.running.collectAsStateWithLifecycle()
                 val settings by app.settings.settings.collectAsStateWithLifecycle()
-                val codes by app.pipeline.recent.collectAsStateWithLifecycle()
-                var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
+                var screen by rememberSaveable(homeRequest) { mutableStateOf(Screen.HOME) }
                 BackHandler(enabled = screen.parent != null) { screen.parent?.let { screen = it } }
                 when (screen) {
-                    Screen.HOME -> HomeScreen(
-                        setup,
-                        shizuku,
-                        granting,
-                        app.grants.adbCommand,
-                        codes,
-                        setupActions,
-                        copyCode = { app.clipboard.copyCode(it, settings?.clearAfterSeconds ?: 0) },
-                        openSettings = { screen = Screen.SETTINGS },
-                        openDiagnostics = { screen = Screen.DIAGNOSTICS },
-                    )
+                    Screen.HOME -> key(homeRequest) {
+                        val codes by app.pipeline.recent.codes.collectAsStateWithLifecycle()
+                        HomeScreen(
+                            setup,
+                            shizuku,
+                            granting,
+                            app.grants.adbCommand,
+                            codes,
+                            setupActions,
+                            copyCode = { app.clipboard.copyCode(it, settings?.clearAfterSeconds ?: 0, now = true) },
+                            openSettings = { screen = Screen.SETTINGS },
+                            openDiagnostics = { screen = Screen.DIAGNOSTICS },
+                        )
+                    }
                     Screen.SETTINGS -> settings?.let {
                         val fill = FillSetup(
                             serviceOn = setup.fillService,
@@ -148,7 +158,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         app.refreshSetup()
         app.shizuku.refresh()
-        app.pipeline.prune()
+        app.pipeline.recent.prune()
     }
 
     private fun openFillServiceSettings() {
@@ -193,5 +203,9 @@ class MainActivity : ComponentActivity() {
         manager.myAssociations.forEach { manager.disassociate(it.id) }
         app.diagnostics.event("Companion associations removed")
         app.refreshSetup()
+    }
+
+    companion object {
+        const val ACTION_SHOW_HOME = "com.hisbaan.notiq.SHOW_HOME"
     }
 }

@@ -60,7 +60,7 @@ class AccessGuard(private val app: NotiqApp) {
         val open = PendingIntent.getActivity(
             app,
             0,
-            Intent(app, MainActivity::class.java),
+            Intent(app, MainActivity::class.java).setAction(MainActivity.ACTION_SHOW_HOME),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val notification = Notification.Builder(app, CHANNEL)

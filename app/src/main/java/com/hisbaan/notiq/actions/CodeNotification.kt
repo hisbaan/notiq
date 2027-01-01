@@ -42,7 +42,7 @@ object CodeNotification {
         val open = PendingIntent.getActivity(
             context,
             0,
-            Intent(context, MainActivity::class.java),
+            Intent(context, MainActivity::class.java).setAction(MainActivity.ACTION_SHOW_HOME),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         // The lock screen shows this instead, so the code isn't readable there.

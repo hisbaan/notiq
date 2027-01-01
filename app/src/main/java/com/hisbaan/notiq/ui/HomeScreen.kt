@@ -48,14 +48,23 @@ fun HomeScreen(
             TextButton(onClick = openSettings) { Text("Settings") }
         },
     ) {
-        if (!setup.complete) SetupSection(setup, shizuku, granting, adbCommand, actions)
-        Section("Recent codes") {
-            if (codes.isEmpty()) {
-                Hint(
-                    if (setup.complete) "Codes from your messages show up here for 10 minutes." else "Finish setup, then codes from your messages show up here.",
-                )
+        if (codes.isNotEmpty()) {
+            Section("Recent codes") {
+                codes.forEach { CodeRow(it, copyCode) }
+                Hint("Notiq removes codes from this list after 10 minutes.")
             }
-            codes.forEach { CodeRow(it, copyCode) }
+        }
+        if (setup.listenerEnabled && !setup.listenerConnected) {
+            Section("Waiting for the listener") {
+                Hint("Android hasn’t connected the listener. If this continues, open Diagnostics and tap Rebind listener.")
+                OutlinedButton(onClick = openDiagnostics) { Text("Open diagnostics") }
+            }
+        }
+        if (!setup.complete) SetupSection(setup, shizuku, granting, adbCommand, actions)
+        if (codes.isEmpty() && setup.listenerConnected) {
+            Section("Recent codes") {
+                Hint("Codes from your messages show up here for 10 minutes.")
+            }
         }
     }
 }
@@ -69,6 +78,7 @@ private fun SetupSection(
     actions: SetupActions,
 ) {
     Section("Setup") {
+        if (!setup.listenerEnabled) Hint("Allow notification access so Notiq can find verification codes in incoming messages.")
         if (shizuku == ShizukuShell.State.READY) {
             Button(onClick = actions.setUpWithShizuku, enabled = !granting) { Text("Set up everything with Shizuku") }
         }
