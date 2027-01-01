@@ -1,6 +1,8 @@
 package com.hisbaan.notiq.diagnostics
 
 import com.hisbaan.notiq.notification.ReadNotification
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -8,6 +10,7 @@ import java.io.File
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.concurrent.Executor
 
 data class LoggedNotification(val at: Long, val notification: ReadNotification) {
     fun describe(): String = "${time(at)} ${notification.describe()}"
@@ -24,7 +27,11 @@ data class LoggedEvent(val at: Long, val text: String) {
  * `adb shell run-as com.hisbaan.notiq cat files/diagnostics.txt`). It holds codes and message
  * text, so nothing here goes to logcat.
  */
-class DiagnosticsLog(private val file: File?) {
+class DiagnosticsLog(
+    private val file: File?,
+    // Serialize deletes with pending writes so a clear can't resurrect old entries.
+    private val writer: Executor = Dispatchers.IO.limitedParallelism(1).asExecutor(),
+) {
     private val _notifications = MutableStateFlow<List<LoggedNotification>>(emptyList())
 
     /** Newest first. */
@@ -37,20 +44,20 @@ class DiagnosticsLog(private val file: File?) {
 
     fun add(notification: ReadNotification) {
         val logged = LoggedNotification(System.currentTimeMillis(), notification)
-        _notifications.update { (listOf(logged) + it).take(MAX) }
-        append(logged.describe())
+        _notifications.update { it.prepend(logged) }
+        append { logged.describe() }
     }
 
     fun event(text: String) {
         val event = LoggedEvent(System.currentTimeMillis(), text)
-        _events.update { (listOf(event) + it).take(MAX) }
-        append(event.describe() + "\n")
+        _events.update { it.prepend(event) }
+        append { event.describe() + "\n" }
     }
 
     fun clear() {
         _notifications.value = emptyList()
         _events.value = emptyList()
-        file?.delete()
+        file?.let { writer.execute { it.delete() } }
     }
 
     fun export(): String = buildString {
@@ -61,11 +68,18 @@ class DiagnosticsLog(private val file: File?) {
         _notifications.value.forEach { appendLine(it.describe()) }
     }
 
-    private fun append(text: String) {
+    private fun <T> List<T>.prepend(entry: T) = buildList(minOf(size + 1, MAX)) {
+        add(entry)
+        addAll(this@prepend.subList(0, minOf(this@prepend.size, MAX - 1)))
+    }
+
+    private fun append(describe: () -> String) {
         val file = file ?: return
-        runCatching {
-            file.appendText(text)
-            if (file.length() > MAX_FILE_CHARS) trim(file)
+        writer.execute {
+            runCatching {
+                file.appendText(describe())
+                if (file.length() > MAX_FILE_CHARS) trim(file)
+            }
         }
     }
 
