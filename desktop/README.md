@@ -62,7 +62,9 @@ The desktop supports relays on private LANs and VPNs by default. Use a relay hos
 
 Repeat pairing for each additional desktop. Android lists paired desktops by number and relay host. Each receives its own encrypted copy.
 
-Codes expire two minutes after the original message timestamp. Keep both clocks synchronized. If another code arrives while an offer is pending, the daemon clears the offer and suppresses competing codes to avoid choosing the wrong one. Acknowledging a delivery does not indicate that the field was filled.
+Codes expire two minutes after the original message timestamp. Keep both clocks synchronized. If another code arrives while an offer is pending, the daemon clears the offer and suppresses competing codes to avoid choosing the wrong one. Run `notiq status` to see how many seconds remain on an offer or how long to wait before requesting another code. Acknowledging a delivery does not indicate that the field was filled.
+
+If the daemon accepts the status request but does not reply within about two seconds, the command exits with an error. Retry after a few seconds to allow a reconnect to finish.
 
 If `notiq fill` reports that the relay is disconnected, run `notiq status`. While offline, the daemon shows the last failure and retries automatically. HTTP 409 means another connection still holds the mailbox. After sleep, allow up to 45 seconds for the relay to release the old connection. If the conflict persists, check for another daemon using the same pairing.
 

@@ -4,24 +4,29 @@ fn command(path: str, name: str) -> str needs { std.sys.Unix, std.sys.Net, std.s
     let fd = try { std.sys.Unix.connect(path)? } catch { std.sys.IoError { .. } => return "" }
     defer { std.sys.Net.close(move fd) ?? () }
     try { std.sys.Net.send(fd, name)? } catch { std.sys.IoError { .. } => return "" }
-    if name == "accessibility" { return accessibility_reply(fd) }
+    if name == "accessibility" || name == "status" { return diagnostic_reply(fd, name) }
     let data = std.bytes.Bytes.new()
     let _ = std.sys.Net.recv_upto(fd, mut data, 256) ?? 0
     data.to_str() ?? ""
 }
 
 // A reconnect can stall the daemon. Bound diagnostics without changing fill or unpair.
-fn accessibility_reply(fd: std.os.Fd) -> str needs { std.sys.Net, std.sys.Clock } {
+fn diagnostic_reply(fd: std.os.Fd, name: str) -> str needs { std.sys.Net, std.sys.Clock } {
     try { std.sys.Net.set_nonblocking(fd, true)? } catch { _ => return "unresponsive" }
     let data = std.bytes.Bytes.new()
+    let limit: u64 = if name == "status" { 512 } else { 32 }
     for i in 0..100 {
         try {
-            if std.sys.Net.recv_upto(fd, mut data, 32)? == 0 {
+            if std.sys.Net.recv_upto(fd, mut data, limit)? == 0 {
                 let reply = data.to_str() ?? ""
+                if name == "status" {
+                    if reply.starts_with("online ") || reply.starts_with("offline ") { return reply }
+                    return "unresponsive"
+                }
                 if reply == "granted" || reply == "denied" || reply == "unsupported" { return reply }
                 return "unresponsive"
             }
-            if data.len() > 32 { return "unresponsive" }
+            if data.len() > limit { return "unresponsive" }
         } catch {
             std.sys.IoError { kind: .WouldBlock, .. } => std.sys.Clock.sleep(std.time.Duration { ns: 20000000 })
             _ => return "unresponsive"
@@ -40,9 +45,27 @@ test "daemon Accessibility distinguishes old, denied, granted and unresponsive s
                 std.sys.Net.send(server, reply)?
                 std.sys.Net.shutdown_write(server)?
             }
-            let result = accessibility_reply(client)
+            let result = diagnostic_reply(client, "accessibility")
             if reply == "invalid" || reply.is_empty() { assert result == "unresponsive" }
             else { assert result == reply }
+        }
+    }
+}
+
+test "status waits for the whole response and bounds stalled reads" {
+    provide { std.sys.Unix.Live, std.sys.Net.Live, std.sys.Clock.Fixed } {
+        for reply in ["online idle", "offline paused (retrying: TLS)\ndelivery=abc received", ""] {
+            let (client, server) = std.sys.Unix.pair()?
+            defer std.sys.Net.close_quiet(move client)
+            defer std.sys.Net.close_quiet(move server)
+            if !reply.is_empty() {
+                std.sys.Net.send(server, reply)?
+                std.sys.Net.shutdown_write(server)?
+                assert diagnostic_reply(client, "status") == reply
+            } else {
+                std.sys.Net.send(server, "online ")?
+                assert diagnostic_reply(client, "status") == "unresponsive"
+            }
         }
     }
 }
@@ -109,11 +132,30 @@ test "an interruption clears old offers but preserves subsequent deliveries" {
     assert pending(agent.session)
 }
 
+fn status_reply(mut agent: Agent, online: bool, now: u64) -> str {
+    let status = handle(mut agent.session, "status", now)
+    if status == "pending" {
+        let seconds = (120000 - (now - agent.session.offer.received_ms) + 999) / 1000
+        status.push(" (${seconds}s left)")
+    }
+    let state = if online { "online $status" } else { "offline $status (retrying: ${agent.failure})" }
+    if !agent.last_delivery.is_empty() { state.push("\n${agent.last_delivery}") }
+    state
+}
+
+test "status counts down from message time without showing the code" {
+    let agent = Agent {}
+    assert handle(mut agent.session, "receive 1000 012345", 31000) == "notify"
+    assert status_reply(mut agent, true, 31000) == "online pending (90s left)"
+    assert status_reply(mut agent, true, 120999) == "online pending (1s left)"
+    assert status_reply(mut agent, true, 121000) == "online idle (code expired or clock changed)"
+}
+
 fn tick(mut agent: Agent, listener: std.os.Fd, online: bool)
 needs { std.sys.Net, std.sys.Clock, Platform } {
     let now = wall_ms()
     check_activity(mut agent, now)
-    let status = handle(mut agent.session, "status", now)
+    expire_offer(mut agent.session, now)
     let fd = try { std.sys.Net.accept_nonblocking(listener)? } catch {
         std.sys.IoError { .. } => { let _ = Platform.poll(mut agent.session, false); return }
     }
@@ -125,11 +167,11 @@ needs { std.sys.Net, std.sys.Clock, Platform } {
     }
     let name = data.to_str() ?? ""
     let result = if name == "status" {
-        let state = if online { "online $status" } else { "offline $status (retrying: ${agent.failure})" }
-        if agent.last_delivery.is_empty() { state.clone() } else { "$state\n${agent.last_delivery}" }
+        status_reply(mut agent, online, now)
     } else if name == "accessibility" {
         Platform.accessibility()
     } else if name == "fill" {
+        let status = handle(mut agent.session, "status", now)
         if Platform.poll(mut agent.session, true) { "filled" }
         else { fill_failure(status, online, pending(agent.session)) }
     } else if name == "pause" || name == "resume" || name == "unpair" {
@@ -247,7 +289,11 @@ fails { std.sys.IoError } {
     if cmd != "daemon" && cmd != "pair" {
         let reply = command(path, cmd)
         if cmd != "unpair" {
-            if reply.is_empty() { std.sys.Stdio.eprintln("Daemon is not running"); return false }
+            if reply.is_empty() { std.sys.Stdio.eprintln("Daemon is not running. Start the service or run notiq daemon."); return false }
+            if reply == "unresponsive" {
+                std.sys.Stdio.eprintln("No status reply from the daemon. It may be reconnecting. Retry in a few seconds.")
+                return false
+            }
             std.sys.Stdio.write_out("$reply\n")?
             return cmd != "fill" || reply == "filled"
         }

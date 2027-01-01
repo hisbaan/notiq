@@ -17,10 +17,14 @@ pub fn clear_offer(mut session: Session) {
     session.offer.target = ""
 }
 
-fn handle(mut session: Session, line: str, now: u64) -> str {
+fn expire_offer(mut session: Session, now: u64) {
     if pending(session) && (now < session.offer.received_ms || now - session.offer.received_ms >= 120000) {
         discard(mut session, "code expired or clock changed")
     }
+}
+
+fn handle(mut session: Session, line: str, now: u64) -> str {
+    expire_offer(mut session, now)
     if line == "pause" || line == "resume" || line == "reset" {
         discard(mut session, "")
         if line != "reset" { session.paused = line == "pause" }
@@ -51,7 +55,10 @@ fn handle(mut session: Session, line: str, now: u64) -> str {
     }
     if session.offer.digits.is_empty() {
         if line == "status" {
-            if now < session.blocked_until { return "idle (multiple codes, wait two minutes)" }
+            if now < session.blocked_until {
+                let seconds = (session.blocked_until - now + 999) / 1000
+                return "idle (multiple codes, wait ${seconds}s before requesting another)"
+            }
             if !session.idle_reason.is_empty() { return "idle (${session.idle_reason})" }
         }
         return "idle"
@@ -97,6 +104,7 @@ test "status explains discarded codes without revealing the digits" {
     assert handle(mut session, "receive 200004 5678", 200004) == "notify"
     assert handle(mut session, "status", 200005) == "pending"
     assert handle(mut session, "receive 200006 4321", 200006) == "ambiguous"
-    assert handle(mut session, "status", 200007).contains("multiple codes")
+    assert handle(mut session, "status", 200007).contains("wait 120s")
+    assert handle(mut session, "status", 320005).contains("wait 1s")
     assert handle(mut session, "status", 320006) == "idle"
 }
