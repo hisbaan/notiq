@@ -23,6 +23,7 @@ struct Client {
     deadline: u64
     slot: Option<u64> = .None
     ping: u64 = 0
+    buffered: bool = false
     pending: str = ""
     buf: std.bytes.Bytes = std.bytes.Bytes.new()
 }
@@ -160,7 +161,7 @@ fn send_frame(fd: std.os.Fd, op: u8, text: str) needs { std.sys.Net } fails { st
     std.sys.Net.send(fd, bytes)?
 }
 
-fn stream(mut slot: Slot, mut client: Client, fd: std.os.Fd) -> bool
+fn stream(mut slot: Slot, mut client: Client, fd: std.os.Fd, readable: bool) -> bool
 needs { std.sys.Net, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
     if client.pending.is_empty() && !slot.box.queue.is_empty() {
         let time = now()
@@ -177,18 +178,23 @@ needs { std.sys.Net, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
         send_frame(fd, 9, "")?
         client.ping = now() + 15000
     }
-    match http.ws_decode_frame(client.buf, 1024) {
-        .Incomplete => {
-            let n = try { std.sys.Net.recv_upto(fd, mut client.buf, 2048)? } catch {
-                std.sys.IoError { kind: .WouldBlock, .. } => return true
-                _ => ?
-            }
-            return n > 0
+    // Decode one frame per turn for fairness. A partial frame waits for more bytes.
+    if !client.buffered {
+        if !readable { return true }
+        let n = try { std.sys.Net.recv_upto(fd, mut client.buf, 2048)? } catch {
+            std.sys.IoError { kind: .WouldBlock, .. } => return true
+            _ => ?
         }
+        if n == 0 { return false }
+    }
+    client.buffered = false
+    match http.ws_decode_frame(client.buf, 1024) {
+        .Incomplete => true
         .Frame { frame, consumed } => {
             if !frame.masked || !frame.fin { return false }
             let rest = std.bytes.Bytes.new()
             rest.push_bytes(client.buf.view_of()[consumed..])
+            client.buffered = !rest.is_empty()
             client.buf = rest
             if frame.opcode == 8 { send_frame(fd, 8, "")?; return false }
             if frame.opcode == 9 {
@@ -222,10 +228,24 @@ needs { std.sys.Net, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
     }
 }
 
-fn serve(listener: std.os.Fd) needs { std.sys.Net, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+// A POST, upgrade or acknowledgement can make a reader writable without a socket event.
+fn wake_at(client: Client, slots: Vec<Slot>) -> u64 {
+    let .Some(index) = client.slot else { return client.deadline }
+    if client.buffered || (client.pending.is_empty() && !slots[index].box.queue.is_empty()) { return 0 }
+    std.num.min(client.ping, client.deadline)
+}
+
+fn serve(listener: std.os.Fd) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
     let slots: Vec<Slot> = []
     let clients: Vec<Client> = []
-    let sweep = now()
+    let poll = std.sys.Poll.open()?
+    defer { std.sys.Poll.close(mut poll) ?? () }
+    let events: Vec<std.sys.PollEvent> = []
+    let listen_key = listener.borrow().raw_fd().to_u64()
+    let watching = false
+    let budget: u64 = 8
+    let reset: u64 = 0
+    let sweep = now() + 1000
     while true {
         let time = now()
         if time >= sweep {
@@ -235,25 +255,56 @@ fn serve(listener: std.os.Fd) needs { std.sys.Net, std.sys.Clock, std.sys.Stdio 
             }
             sweep = time + 1000
         }
-        // Bound both simultaneous sockets and new connections per tick.
-        for attempt in 0..8 {
-            if clients.len() >= 256 { break }
-            let fd = try { std.sys.Net.accept_nonblocking(listener)? } catch {
-                std.sys.IoError { .. } => break
+        // Stop watching the listener when full so a queued connection cannot spin the loop.
+        let accepting = clients.len() < 256 && (budget > 0 || time >= reset)
+        if accepting != watching {
+            if accepting {
+                std.sys.Poll.register_fd(mut poll, listener.borrow(), std.sys.Token { raw: listen_key }, std.sys.Interest.of(.Readable))?
+            } else {
+                std.sys.Poll.deregister_fd(mut poll, listener.borrow())?
             }
-            clients.push(Client { raw: std.os.into_raw(move fd), deadline: time + 2000 })
+            watching = accepting
+        }
+        let wake = if budget == 0 && reset > time { std.num.min(reset, sweep) } else { sweep }
+        for client in clients { wake = std.num.min(wake, wake_at(client, slots)) }
+        let before = now()
+        let wait = if wake > before { (wake - before) * 1000000 } else { 0 }
+        let _ = std.sys.Poll.wait(mut poll, mut events, .Some(wait))?
+        let ready: Set<u64> = Set.new()
+        for event in events { let _ = ready.insert(event.token.raw) }
+        time = now()
+        if accepting && ready.contains(listen_key) {
+            if time >= reset { budget = 8; reset = time + 10 }
+            while budget > 0 && clients.len() < 256 {
+                let fd = try { std.sys.Net.accept_nonblocking(listener)? } catch {
+                    std.sys.IoError { kind: .WouldBlock, .. } => break
+                    std.sys.IoError { .. } => { budget = 0; break }
+                }
+                budget -= 1
+                let key = fd.borrow().raw_fd().to_u64()
+                try {
+                    std.sys.Poll.register_fd(mut poll, fd.borrow(), std.sys.Token { raw: key }, std.sys.Interest.of(.Readable))?
+                } catch {
+                    std.sys.IoError { .. } => { std.sys.Net.close_quiet(move fd); continue }
+                }
+                let _ = ready.insert(key)
+                clients.push(Client { raw: std.os.into_raw(move fd), deadline: time + 2000 })
+            }
         }
         let i: u64 = 0
         while i < clients.len() {
-            // Each live client owns one descriptor between ticks.
+            // Use descriptor numbers as tokens because removal can move a client.
+            let readable = ready.contains(clients[i].raw.to_u64())
+            if !readable && wake_at(clients[i], slots) > time { i += 1; continue }
             let fd = std.os.from_raw(clients[i].raw)
             let keep = if time >= clients[i].deadline { false }
-                else if clients[i].slot is .Some(index) { stream(mut slots[index], mut clients[i], fd) ?? false }
+                else if clients[i].slot is .Some(index) { stream(mut slots[index], mut clients[i], fd, readable) ?? false }
                 else { request(mut slots, mut clients[i], fd) ?? false }
             if keep {
                 clients[i].raw = std.os.into_raw(move fd)
                 i += 1
             } else {
+                std.sys.Poll.deregister_fd(mut poll, fd.borrow()) ?? ()
                 std.sys.Net.close(move fd) ?? ()
                 if clients[i].slot is .Some(index) {
                     slots[index].occupied = false
@@ -265,11 +316,28 @@ fn serve(listener: std.os.Fd) needs { std.sys.Net, std.sys.Clock, std.sys.Stdio 
                 if i < clients.len() { clients[i] = last }
             }
         }
-        std.sys.Clock.sleep(std.time.Duration { ns: 10000000 })
     }
 }
 
-pub fn main() needs { std.sys.Env, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError } {
+test "reader wakes for delivery, buffered frames and deadlines without polling idle sockets" {
+    let slots: Vec<Slot> = [Slot {}]
+    let client = Client { raw: 1, deadline: 2000 }
+    assert wake_at(client, slots) == 2000
+    client.slot = .Some(0)
+    client.deadline = 45000
+    client.ping = 15000
+    assert wake_at(client, slots) == 15000
+    assert dispatch(mut slots[0].box, "post empty", 0) == "ok"
+    assert wake_at(client, slots) == 0
+    client.pending = dispatch(mut slots[0].box, "get", 1)
+    assert client.pending == "empty"
+    client.deadline = 10001
+    assert wake_at(client, slots) == 10001
+    client.buffered = true
+    assert wake_at(client, slots) == 0
+}
+
+pub fn main() needs { std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError } {
     let port = try { std.num.parse_u16(std.sys.Env.var("NOTIQ_PORT") ?? "8711")? } catch {
         std.Malformed { .. } | std.Overflow { .. } => {
             std.sys.Stdio.eprintln("NOTIQ_PORT must be an IPv4 port number")

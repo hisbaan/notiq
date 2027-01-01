@@ -15,6 +15,8 @@ Keep the plaintext listener on a private network accessible to the proxy. Forwar
 
 A WebSocket or a post creates a mailbox, including when the desktop is offline. The relay keeps up to 1,024 mailboxes in memory and reclaims empty ones once their reader disconnects and any messages, rate limit and pairing proof expire. Restarting drops all queued data. Run a single instance since replicas do not share state.
 
-The relay accepts up to eight connections per 10 ms loop, with 256 simultaneous connections and up to 224 readers. At capacity, new requests can wait, time out or receive HTTP 503. Apply per-client connection and request limits at the proxy for public deployments. A flood can still disrupt delivery across mailboxes. See the [protocol](../protocol/README.md) for delivery limits and acknowledgements.
+The relay wakes on socket activity and timer deadlines. It accepts up to eight new connections per 10 ms window, with 256 simultaneous connections and up to 224 readers. Existing readers can receive queued messages while new connections wait. Incomplete HTTP requests time out after two seconds. A reader that misses the ten-second acknowledgement deadline disconnects, leaving unexpired messages available for redelivery.
+
+At capacity, new requests can wait, time out or receive HTTP 503. Apply per-client connection and request limits at the proxy for public deployments. A flood can still disrupt delivery across mailboxes. See the [protocol](../protocol/README.md) for delivery limits and acknowledgements.
 
 When upgrading from the single-user relay, unpair on Android before updating to remove the old saved key. Upgrade the relay, desktop and Android app together. Run `notiq unpair` on each previously paired desktop, then run `notiq pair` and scan its new QR. If Android was already updated, it ignores the old record and you can scan directly.
