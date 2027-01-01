@@ -48,7 +48,18 @@ pub fn cli() needs { Platform, std.sys.Process, std.sys.Stdio, std.sys.Clock, st
     } else if cmd == "pair" || cmd == "daemon" || cmd == "unpair" || cmd == "status" || cmd == "pause" || cmd == "resume" || cmd == "fill" {
         if !run(cmd)? { std.sys.Process.exit(1) }
     } else {
-        std.sys.Stdio.write_out("Usage: notiq doctor | demo | pair | unpair | daemon | status | pause | resume | fill\n")?
-        if args.len() > 0 && cmd != "--help" && cmd != "help" { std.sys.Process.exit(2) }
+        std.sys.Stdio.write_out(std.text.join([
+            "Usage: notiq <command>\n",
+            "  doctor    Check platform services and permissions",
+            "  demo      Try a test code in the terminal without pairing",
+            "  pair      Show a private QR to scan from Notiq on Android",
+            "  daemon    Run the desktop agent in the foreground\n",
+            "  status    Show relay, offer and last delivery details",
+            "  fill      Fill the focused empty verification field",
+            "  pause     Discard the current offer and pause new offers",
+            "  resume    Allow new offers again",
+            "  unpair    Stop the agent and remove the local pairing\n",
+        ], "\n"))?
+        if args.len() > 0 && cmd != "--help" && cmd != "-h" && cmd != "help" { std.sys.Process.exit(2) }
     }
 }
