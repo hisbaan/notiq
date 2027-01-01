@@ -113,8 +113,10 @@ fn find_field(obj: u64, pid: u32, depth: u32, mut budget: i32) -> u64 needs { Na
 }
 
 fn dismiss(mut ui: Surface) needs { Native } {
+    if ui.field == 0 { return }
     if ui.window != 0 { Native.hide(ui.window); Native.reset(ui.button, 0) }
-    if ui.field != 0 { Native.unref(ui.field); ui.field = 0 }
+    Native.unref(ui.field)
+    ui.field = 0
 }
 
 fn position(ui: Surface, active: Window) needs { Native } {
@@ -144,7 +146,10 @@ fn platform(mut ui: Surface, mut session: desktop.Session, activate: bool) -> bo
     }
     if !desktop.pending(session) { dismiss(mut ui); return false }
     if ui.window == 0 {
-        if Native.init(0, 0) == 0 || Native.start() > 1 { desktop.clear_offer(mut session); return false }
+        if Native.init(0, 0) == 0 || Native.start() > 1 {
+            desktop.discard(mut session, "GTK or AT-SPI unavailable, run notiq doctor")
+            return false
+        }
         ui.window = Native.window(0)
         ui.button = Native.button(c"Fill code")
         Native.layer(ui.window)
@@ -159,7 +164,7 @@ fn platform(mut ui: Surface, mut session: desktop.Session, activate: bool) -> bo
     let now = desktop.wall_ms()
     if !clicked && now < ui.scan_after { return false }
     ui.scan_after = now + 300
-    if locked() { dismiss(mut ui); desktop.clear_offer(mut session); return false }
+    if locked() { dismiss(mut ui); desktop.discard(mut session, "session locked or unavailable"); return false }
     let .Some(active) = active_window() else { dismiss(mut ui); return false }
     if ui.field != 0 { Native.invalidate(ui.field) }
     if ui.field != 0 && (!valid(ui.field) || Native.pid(ui.field, 0) != active.pid) { dismiss(mut ui); return false }
@@ -190,12 +195,22 @@ test "private GTK field" {
         if std.sys.Env.var("NOTIQ_PRIVATE_TEST") is .Some(pid) {
             let session = desktop.demo_session()
             let inserted = false
+            let focused = false
             for i in 0..40 {
                 let .Some(window) = active_window() else { std.sys.Clock.sleep(std.time.Duration { ns: 100000000 }); continue }
                 if "${window.pid}" != pid { std.sys.Clock.sleep(std.time.Duration { ns: 100000000 }); continue }
+                focused = true
                 let approve = i % 2 == 1
                 if desktop.Platform.poll(mut session, approve) { inserted = true; break }
+                if !desktop.pending(session) { break }
                 std.sys.Clock.sleep(std.time.Duration { ns: 100000000 })
+            }
+            if !inserted {
+                let reason = if !focused { "the test window never gained focus" }
+                    else if !session.idle_reason.is_empty() { session.idle_reason.clone() }
+                    else if session.offer.target.is_empty() { "no eligible field found on the private AT-SPI bus" }
+                    else { "the field was found but insertion failed" }
+                std.sys.Stdio.eprintln("GTK smoke test failed ($reason)")
             }
             assert inserted
         }

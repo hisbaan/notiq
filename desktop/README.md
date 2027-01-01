@@ -78,4 +78,4 @@ The [Blood workspace](workspace.blood) shares CLI, pairing, transport and offer 
 
 Run `blood pkg fetch`, `blood check` and `blood test` in this directory. The loopback test builds the relay in a temporary directory and exercises HTTP and WebSocket on an OS-assigned port. To force a fresh run, use `BLOOD_NO_VERDICT_CACHE=1 blood test -k "loopback delivery"`.
 
-For a Linux smoke test, run `(cd protocol/fixture && blood run)` from the repository root in the desktop Nix shell under Hyprland with `dbus-run-session` available. The fixture creates a private accessibility bus, opens a GTK verification field, simulates approval and checks the inserted synthetic value.
+For a Linux smoke test, run `(cd protocol/fixture && blood run)` from the repository root in the desktop Nix shell under Hyprland with `dbus-run-session` available. The fixture creates a private accessibility bus, opens a GTK verification field, simulates approval and checks the inserted synthetic value. Keep the **Notiq synthetic OTP test** window focused until it closes. The test checks that Hyprland reports the fixture as the active process before attempting a fill.
