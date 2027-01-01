@@ -8,12 +8,12 @@ Android can flag a notification as sensitive and replace its contents with a pla
 
 If a code is missing, open Diagnostics and check the following.
 
-1. Look for the notification or an update to the same conversation. A messaging app may update a posted conversation instead of posting a separate notification.
+1. Look for the notification or an update to the same conversation. A messaging app may update a posted conversation instead of posting a separate notification. Choose **With codes** to see what Notiq detected or **Redacted** to find messages Android hid.
 2. If the content is hidden, check sensitive notification access. [Grants](../app/src/main/java/com/hisbaan/notiq/setup/Grants.kt) sets the app-op before enabling the listener because Android evaluates trust when the listener binds. Use the setup screen for Shizuku or adb commands. A companion association in Diagnostics can also affect trust. This is independent of pairing a desktop.
-3. Check the source settings and the timestamp of the newest message. Reconnecting the listener can rescan notifications already in the shade. [CodeFilter](../core/src/main/kotlin/com/hisbaan/notiq/core/CodeFilter.kt) rejects stale and repeated codes.
+3. Choose **Events** to check for source exclusions, listener changes and desktop delivery attempts. Check the timestamp of the newest message. Reconnecting the listener can rescan notifications already in the shade. [CodeFilter](../core/src/main/kotlin/com/hisbaan/notiq/core/CodeFilter.kt) rejects stale and repeated codes.
 4. Use a test notification to exercise local actions. It bypasses source selection and cannot establish whether Android redacts real messages. To check redaction, use an incoming notification the system flags as sensitive.
 
-Diagnostics can contain private message text and codes, including notifications excluded by source settings. Debuggable builds also append these details to the app's private `files/diagnostics.txt`. Treat logs and screenshots as sensitive.
+Diagnostics can contain private message text and codes, including notifications excluded by source settings. **Copy log** and **Clear** apply to the full log, even when a filter is selected. Debuggable builds also append these details to the app's private `files/diagnostics.txt`. Treat logs and screenshots as sensitive.
 
 ## How a code reaches an action
 

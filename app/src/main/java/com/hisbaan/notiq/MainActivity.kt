@@ -21,6 +21,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import com.hisbaan.notiq.diagnostics.TestNotification
 import com.hisbaan.notiq.listener.NotiqListener
 import com.hisbaan.notiq.settings.NotiqSettings
@@ -34,8 +35,10 @@ import com.hisbaan.notiq.ui.HomeScreen
 import com.hisbaan.notiq.ui.NotiqTheme
 import com.hisbaan.notiq.ui.SettingsScreen
 import com.hisbaan.notiq.ui.SetupActions
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private enum class Screen(val parent: Screen?) {
@@ -84,7 +87,13 @@ class MainActivity : ComponentActivity() {
             revokeWithShizuku = { app.scope.launch { app.grants.revokeSensitive() } },
             associate = ::associate,
             disassociateAll = ::disassociateAll,
-            copyLog = { app.clipboard.copyText("Notiq diagnostics", app.diagnostics.export()) },
+            copyLog = {
+                lifecycleScope.launch {
+                    val log = withContext(Dispatchers.Default) { app.diagnostics.export() }
+                    runCatching { app.clipboard.copyText("Notiq diagnostics", log, sensitive = true) }
+                        .onFailure { Toast.makeText(this@MainActivity, "Couldn’t copy the log. It may be too large.", Toast.LENGTH_LONG).show() }
+                }
+            },
             clearLog = app.diagnostics::clear,
         )
         val update = { transform: (NotiqSettings) -> NotiqSettings -> app.scope.launch { app.settings.update(transform) }; Unit }
@@ -95,8 +104,6 @@ class MainActivity : ComponentActivity() {
                 val granting by app.grants.running.collectAsStateWithLifecycle()
                 val settings by app.settings.settings.collectAsStateWithLifecycle()
                 val codes by app.pipeline.recent.collectAsStateWithLifecycle()
-                val notifications by app.diagnostics.notifications.collectAsStateWithLifecycle()
-                val events by app.diagnostics.events.collectAsStateWithLifecycle()
                 var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
                 BackHandler(enabled = screen.parent != null) { screen.parent?.let { screen = it } }
                 when (screen) {
@@ -123,11 +130,15 @@ class MainActivity : ComponentActivity() {
                         SettingsScreen(it, fill, update, onBack = { screen = Screen.HOME })
                     }
                     Screen.FILL_TEST -> FillTestScreen(sendTestCode = ::postTestCode, onBack = { screen = Screen.SETTINGS })
-                    Screen.DIAGNOSTICS -> DiagnosticsScreen(
-                        DiagnosticsState(setup, shizuku, granting, notifications, events),
-                        diagnosticsActions,
-                        onBack = { screen = Screen.HOME },
-                    )
+                    Screen.DIAGNOSTICS -> {
+                        val notifications by app.diagnostics.notifications.collectAsStateWithLifecycle()
+                        val events by app.diagnostics.events.collectAsStateWithLifecycle()
+                        DiagnosticsScreen(
+                            DiagnosticsState(setup, shizuku, granting, notifications, events),
+                            diagnosticsActions,
+                            onBack = { screen = Screen.HOME },
+                        )
+                    }
                 }
             }
         }

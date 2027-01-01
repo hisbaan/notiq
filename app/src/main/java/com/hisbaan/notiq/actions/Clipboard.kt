@@ -60,8 +60,12 @@ class Clipboard(private val app: NotiqApp) {
         }
     }
 
-    fun copyText(label: String, text: String) {
-        manager.setPrimaryClip(ClipData.newPlainText(label, text))
+    fun copyText(label: String, text: String, sensitive: Boolean = false) {
+        val clip = ClipData.newPlainText(label, text)
+        if (sensitive) {
+            clip.description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
+        }
+        manager.setPrimaryClip(clip)
     }
 
     private suspend fun clearIfStill(tag: String) {
